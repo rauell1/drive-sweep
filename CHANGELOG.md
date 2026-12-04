@@ -6,6 +6,13 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 
 ## [Unreleased]
 
+## [0.8.6] - 2026-12-04
+
+### Changed
+- **All-Drives Bloat no longer scans every drive each time DriveSweep starts.** It runs only when you open **Bloat & Large Files** (or click Refresh), never at startup or during other scans. Results are saved, so they appear at once next time with when they were found; saved results older than six hours are refreshed quietly in the background at low disk and processor priority, so the scan gives way to whatever you are doing. Files deleted since the last scan are left out.
+- README screenshots show the current app, including the new **System & RAM** page.
+- GitHub Actions used by the build updated to their latest versions.
+
 ## [0.8.5] - 2026-12-04
 
 ### Security
@@ -167,7 +174,8 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 ## 0.2.0 to 0.2.8 - 2026-11-15
 - First public release with Administrator mode and CI (0.2.0), then local only privacy guarantees, a SHA-256 verified updater, wider cache detection and interface polish.
 
-[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.8.5...HEAD
+[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.8.6...HEAD
+[0.8.6]: https://github.com/rauell1/drive-sweep/compare/v0.8.5...v0.8.6
 [0.8.5]: https://github.com/rauell1/drive-sweep/compare/v0.8.4...v0.8.5
 [0.8.4]: https://github.com/rauell1/drive-sweep/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/rauell1/drive-sweep/compare/v0.8.2...v0.8.3

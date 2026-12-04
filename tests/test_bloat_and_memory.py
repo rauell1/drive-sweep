@@ -87,7 +87,8 @@ def test_memory_status_trim_and_safety_guards():
     assert isinstance(startup, list)
 
 
-def test_api_exposes_bloat_and_memory_methods():
+def test_api_exposes_bloat_and_memory_methods(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRIVESWEEP_DATA_DIR", str(tmp_path / "appdata"))
     api = DriveSweepAPI()
     assert api.get_bloat_status()["state"] == "idle"
     assert api.get_memory_status()["total_bytes"] > 0
@@ -232,3 +233,64 @@ def test_memory_status_on_real_windows_is_complete_and_fast():
     # Private memory never exceeds the working set it is part of.
     for app in status["top_apps"]:
         assert app["private_bytes"] <= app["working_set_bytes"] * 1.05 + 1024 * 1024, app
+
+
+def test_bloat_results_are_saved_reloaded_and_pruned(tmp_path, monkeypatch):
+    """A finished scan is saved; the next start shows it at once, without files deleted since,
+    and says how old it is."""
+    import json as _json
+    import threading
+    from datetime import datetime, timedelta, timezone
+
+    import app.bloat_scanner as bs
+
+    monkeypatch.setenv("DRIVESWEEP_DATA_DIR", str(tmp_path / "appdata"))
+    keep = tmp_path / "old_setup.exe"
+    keep.write_bytes(b"x" * 10)
+    gone = tmp_path / "deleted.iso"
+    items = [
+        {"path": str(keep), "size_bytes": 10, "name": "old_setup.exe"},
+        {"path": str(gone), "size_bytes": 99, "name": "deleted.iso"},
+    ]
+    seen = {}
+
+    def fake_scan(**kw):
+        seen["thread"] = threading.current_thread().name
+        return {"items": items, "summary": {"total_bytes": 109, "total_human": "109 B", "count": 2}}
+
+    monkeypatch.setattr(bs, "scan_all_drives_bloat", fake_scan)
+    priorities = []
+    monkeypatch.setattr(bs, "_set_background_priority", lambda on: priorities.append(on) or True)
+    scanner = bs.AllDrivesBloatScanner()
+    assert scanner.get_status()["state"] == "idle"  # nothing saved yet
+    scanner.start_scan(background=True)
+    scanner._thread.join(5)
+    st = scanner.get_status()
+    assert st["state"] == "done" and st["cached"] is False and st["stale"] is False
+    assert priorities == [True, False]  # lowered for the scan, restored afterwards
+
+    # Next start: saved results appear without scanning, minus the file that no longer exists.
+    reloaded = bs.AllDrivesBloatScanner().get_status()
+    assert reloaded["state"] == "done" and reloaded["cached"] is True
+    assert [i["path"] for i in reloaded["items"]] == [str(keep)]
+    assert reloaded["summary"]["total_bytes"] == 10
+
+    # Saved results older than six hours are marked stale so the view refreshes them.
+    cache = bs._cache_path()
+    data = _json.loads(cache.read_text(encoding="utf-8"))
+    data["finished_at"] = (datetime.now(timezone.utc) - timedelta(hours=7)).isoformat()
+    cache.write_text(_json.dumps(data), encoding="utf-8")
+    assert bs.AllDrivesBloatScanner().get_status()["stale"] is True
+
+
+def test_foreground_bloat_scan_keeps_normal_priority(tmp_path, monkeypatch):
+    import app.bloat_scanner as bs
+
+    monkeypatch.setenv("DRIVESWEEP_DATA_DIR", str(tmp_path / "appdata"))
+    monkeypatch.setattr(bs, "scan_all_drives_bloat", lambda **kw: {"items": [], "summary": {}})
+    priorities = []
+    monkeypatch.setattr(bs, "_set_background_priority", lambda on: priorities.append(on) or True)
+    scanner = bs.AllDrivesBloatScanner()
+    scanner.start_scan()
+    scanner._thread.join(5)
+    assert priorities == []
