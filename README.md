@@ -19,6 +19,12 @@
   <img src="docs/images/confirm-dark.png" alt="Confirmation window listing every selected item and its size before anything is moved to the Recycle Bin" width="440">
   <img src="docs/images/cleanup-complete-light.png" alt="Cleanup complete summary in light mode" width="440">
 </p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/system-ram-light.png">
+    <img src="docs/images/system-ram-dark.png" alt="System and RAM page: memory split into in use, cached and free, a plain verdict, and the apps using the most memory" width="880">
+  </picture>
+</p>
 
 </details>
 
@@ -42,7 +48,7 @@ DriveSweep runs on 64 bit Windows 10 (1809 or later) and Windows 11, including W
 ### Option A: Windows Installer (Recommended)
 
 1. Open the **[GitHub Releases](https://github.com/rauell1/drive-sweep/releases)** page.
-2. Under the latest release (**Assets** section at the bottom), click **`DriveSweep-Setup-0.8.5.exe`** (or the newest version listed) to download it.
+2. Under the latest release (**Assets** section at the bottom), click **`DriveSweep-Setup-0.8.6.exe`** (or the newest version listed) to download it.
 3. Open your `Downloads` folder and double-click the downloaded `DriveSweep-Setup-...exe` file.
 4. **If Windows shows a "Windows protected your PC" (SmartScreen) blue popup:**
    - DriveSweep releases are not code signed yet (see [Code Signing Policy](#code-signing-policy)), so Windows shows this for a publisher it does not know. Before running, you can [verify the download](#verifying-downloads) against `SHA256SUMS.txt` and its build provenance.
@@ -170,11 +176,11 @@ Every release includes three ways to check that a file is genuine and unchanged:
 
 1. **Checksum.** In PowerShell, compare the file's hash with the matching line in `SHA256SUMS.txt` from the same release:
    ```powershell
-   (Get-FileHash .\DriveSweep-Setup-0.8.5.exe -Algorithm SHA256).Hash.ToLower()
+   (Get-FileHash .\DriveSweep-Setup-0.8.6.exe -Algorithm SHA256).Hash.ToLower()
    ```
 2. **Build provenance.** Proves the file was built by this repository's GitHub Actions workflow from a specific commit (requires the [GitHub CLI](https://cli.github.com)):
    ```powershell
-   gh attestation verify .\DriveSweep-Setup-0.8.5.exe --repo rauell1/drive-sweep
+   gh attestation verify .\DriveSweep-Setup-0.8.6.exe --repo rauell1/drive-sweep
    ```
 3. **Software bill of materials.** `DriveSweep-sbom.cdx.json` lists every bundled Python package and version.
 

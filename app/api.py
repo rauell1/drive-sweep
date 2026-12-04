@@ -1038,12 +1038,15 @@ class DriveSweepAPI:
         min_installer_mb: float = 1.0,
         min_dev_mb: float = 1.0,
         min_dup_mb: float = 1.0,
+        background: bool = False,
     ) -> dict:
+        # background=True: a refresh the user did not ask for, run at low disk and CPU priority.
         return self.bloat_scanner.start_scan(
             include_duplicates=bool(include_duplicates),
             min_installer_mb=float(min_installer_mb or 1.0),
             min_dev_mb=float(min_dev_mb or 1.0),
             min_dup_mb=float(min_dup_mb or 1.0),
+            background=background is True,
         )
 
     def get_bloat_status(self) -> dict:

@@ -4,19 +4,70 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import json
 import os
 import re
 import threading
 import time
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import psutil
 
 from app.duplicates import _full_sha256, _partial_digest
 from app.safety import classify_path_risk, format_bytes, is_os_protected_path, to_os_path
-from app.storage import get_exclusions, is_path_excluded
+from app.storage import get_app_data_dir, get_exclusions, is_path_excluded
+
+# Results are saved so the next start shows them at once instead of rescanning every drive.
+BLOAT_CACHE_NAME = "bloat_cache.json"
+# Opening Bloat & Large Files refreshes saved results in the background once they are this old.
+BLOAT_STALE_SECONDS = 6 * 60 * 60
+_THREAD_MODE_BACKGROUND_BEGIN = 0x00010000
+_THREAD_MODE_BACKGROUND_END = 0x00020000
+
+
+def _cache_path() -> Path:
+    return get_app_data_dir() / BLOAT_CACHE_NAME
+
+
+def _set_background_priority(enabled: bool) -> bool:
+    """Run the calling thread at Windows' background CPU and disk priority, so a scan the user
+    did not start gives way to whatever they are doing. No effect outside Windows."""
+    if os.name != "nt":
+        return False
+    try:
+        k32 = ctypes.windll.kernel32
+        mode = _THREAD_MODE_BACKGROUND_BEGIN if enabled else _THREAD_MODE_BACKGROUND_END
+        return bool(k32.SetThreadPriority(k32.GetCurrentThread(), mode))
+    except (AttributeError, OSError):
+        return False
+
+
+def load_bloat_cache() -> dict | None:
+    """Saved results from the last finished scan, without items whose files are gone."""
+    try:
+        data = json.loads(_cache_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list) or not data.get("finished_at"):
+        return None
+    items = [it for it in data["items"] if isinstance(it, dict) and it.get("path") and os.path.lexists(to_os_path(it["path"]))]
+    summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
+    if len(items) != len(data["items"]):
+        total = sum(int(it.get("size_bytes", 0) or 0) for it in items)
+        summary = {**summary, "total_bytes": total, "total_human": format_bytes(total), "count": len(items)}
+    return {"items": items, "summary": summary, "finished_at": str(data["finished_at"])}
+
+
+def save_bloat_cache(items: list, summary: dict, finished_at: str) -> None:
+    try:
+        _cache_path().write_text(
+            json.dumps({"finished_at": finished_at, "items": items, "summary": summary}),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
 
 _INSTALLER_EXTS = {".exe", ".msi", ".msix", ".msixbundle", ".msp", ".iso", ".cab"}
 _TEMP_LOG_EXTS = {".tmp", ".temp", ".dmp", ".mdmp", ".hdmp", ".bak", ".old", ".crdownload", ".part", ".opdownload"}
@@ -198,10 +249,31 @@ class AllDrivesBloatScanner:
             "summary": {},
             "error": None,
         }
+        cached = load_bloat_cache()
+        if cached:
+            self._status = {
+                "state": "done",
+                "stage": "Complete",
+                "progress_pct": 100,
+                "items": cached["items"],
+                "summary": cached["summary"],
+                "error": None,
+                "finished_at": cached["finished_at"],
+                "cached": True,
+            }
 
     def get_status(self) -> dict:
         with self._lock:
-            return dict(self._status)
+            status = dict(self._status)
+        finished = status.get("finished_at")
+        if finished:
+            try:
+                age = (datetime.now(timezone.utc) - datetime.fromisoformat(finished)).total_seconds()
+                status["age_seconds"] = max(0, int(age))
+                status["stale"] = age >= BLOAT_STALE_SECONDS
+            except ValueError:
+                status["stale"] = True
+        return status
 
     def cancel_scan(self) -> dict:
         self._cancel_event.set()
@@ -219,6 +291,7 @@ class AllDrivesBloatScanner:
         min_dup_mb: float = 1.0,
         drive_roots: list[Path] | None = None,
         exclusions: list[str] | None = None,
+        background: bool = False,
     ) -> dict:
         with self._lock:
             if self._status.get("state") == "scanning":
@@ -234,6 +307,7 @@ class AllDrivesBloatScanner:
             }
 
         def _worker() -> None:
+            lowered = _set_background_priority(True) if background else False
             try:
                 res = scan_all_drives_bloat(
                     include_duplicates=include_duplicates,
@@ -256,6 +330,7 @@ class AllDrivesBloatScanner:
                             "error": None,
                         }
                     else:
+                        finished_at = datetime.now(timezone.utc).isoformat()
                         self._status = {
                             "state": "done",
                             "stage": "Complete",
@@ -263,7 +338,11 @@ class AllDrivesBloatScanner:
                             "items": res["items"],
                             "summary": res["summary"],
                             "error": None,
+                            "finished_at": finished_at,
+                            "cached": False,
                         }
+                if not res.get("cancelled"):
+                    save_bloat_cache(res["items"], res["summary"], finished_at)
             except Exception as exc:
                 with self._lock:
                     self._status = {
@@ -274,6 +353,9 @@ class AllDrivesBloatScanner:
                         "summary": {},
                         "error": str(exc),
                     }
+            finally:
+                if lowered:
+                    _set_background_priority(False)
 
         self._thread = threading.Thread(target=_worker, daemon=True)
         self._thread.start()

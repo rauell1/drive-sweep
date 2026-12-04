@@ -17,7 +17,7 @@ const ICON_MOON = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" s
 const state = {
   theme: "dark",
   language: "en",
-  version: "0.8.5",
+  version: "0.8.6",
   activeTab: "smart",
   dataDir: "",
   installKind: "source",
@@ -1759,7 +1759,6 @@ async function openSystemToolsModal() {
 /* ==================== TAB 1: SMART CACHE SCAN ==================== */
 
 async function loadSmartScan() {
-  startBloatScanIfNeeded(false);
   const rescanBtn = document.getElementById("btn-smart-scan");
   if (rescanBtn) {
     rescanBtn.disabled = true;
@@ -2019,7 +2018,6 @@ function renderSmartGroups() {
 
 async function startDriveScan(rootPath, force = false) {
   if (!rootPath) return;
-  startBloatScanIfNeeded(false);
   state.activeDriveRoot = rootPath;
   renderDrives(state.drives);
 
@@ -3461,19 +3459,57 @@ function setLargeSubMode(mode) {
   }
 }
 
+// All-Drives Bloat reads every drive, so it runs only when its view is opened (or on Refresh),
+// never at startup or during other scans. Saved results appear at once; when they are older than
+// six hours they are refreshed quietly at low disk and CPU priority.
 async function startBloatScanIfNeeded(force = false) {
   if (typeof api().start_bloat_scan !== "function") return;
-  if (!force && (state.bloatTimer || state.bloatData)) return;
-  await startBloatScan();
+  if (force) {
+    await startBloatScan(false);
+    return;
+  }
+  if (state.bloatTimer) return;
+  if (!state.bloatData) {
+    const st = await api().get_bloat_status();
+    if (st && st.state === "done" && Array.isArray(st.items)) {
+      applyBloatResults(st);
+      if (!st.stale) return;
+      await startBloatScan(true);
+      return;
+    }
+    await startBloatScan(false);
+    return;
+  }
+  if (state.bloatData.stale) await startBloatScan(true);
 }
 
-async function startBloatScan() {
+async function startBloatScan(background = false) {
   if (typeof api().start_bloat_scan !== "function") return;
   document.getElementById("btn-bloat-cancel")?.classList.remove("hidden");
   document.getElementById("bloat-progress")?.classList.remove("hidden");
-  await api().start_bloat_scan(true, 1.0, 1.0, 1.0);
+  await api().start_bloat_scan(true, 1.0, 1.0, 1.0, !!background);
   if (state.bloatTimer) clearInterval(state.bloatTimer);
   state.bloatTimer = setInterval(pollBloatScan, 500);
+}
+
+// Shows results (fresh or saved) and the sidebar total.
+function applyBloatResults(st) {
+  state.bloatData = st;
+  const badge = document.getElementById("nav-bloat-badge");
+  if (badge && st.summary?.total_human) {
+    badge.textContent = st.summary.total_human;
+    badge.classList.remove("hidden");
+  }
+  if (state.activeTab === "large") renderBloatView();
+}
+
+// Plain "how long ago" for the last bloat scan.
+function bloatAgeText(seconds) {
+  const s = Math.max(0, Number(seconds || 0));
+  if (s < 90) return L("just now");
+  if (s < 3600) return L("{n} minutes ago", { n: Math.round(s / 60) });
+  if (s < 2 * 86400) return L("{n} hours ago", { n: Math.round(s / 3600) });
+  return L("{n} days ago", { n: Math.round(s / 86400) });
 }
 
 async function cancelBloatScan() {
@@ -3506,12 +3542,7 @@ async function pollBloatScan() {
     document.getElementById("bloat-progress")?.classList.add("hidden");
 
     if (st.state === "done") {
-      state.bloatData = st;
-      const badge = document.getElementById("nav-bloat-badge");
-      if (badge && st.summary?.total_human) {
-        badge.textContent = st.summary.total_human;
-        badge.classList.remove("hidden");
-      }
+      applyBloatResults(st);
       renderBloatView();
       showToast(L("All-drives bloat scan complete"), "good");
     } else if (st.state === "error") {
@@ -3557,10 +3588,14 @@ function renderBloatView() {
     `;
   }
   if (metaEl && state.largeMode === "bloat") {
-    metaEl.textContent = L("{count} bloat items across {drives} drives", {
+    const summaryText = L("{count} bloat items across {drives} drives", {
       count: items.length,
       drives: data.summary?.drives_scanned || 1,
     });
+    // Saved results say how old they are; Refresh scans again.
+    metaEl.textContent = data.age_seconds != null
+      ? `${summaryText} | ${L("Last scanned {when}", { when: bloatAgeText(data.age_seconds) })}`
+      : summaryText;
   }
   if (selectBtn) {
     selectBtn.classList.toggle("hidden", state.largeMode !== "bloat" || items.length === 0);
@@ -4416,6 +4451,12 @@ async function initApp() {
     state.autoCheckUpdates = await showFirstRunNotice();
   }
   await loadSmartScan();
+  // Sidebar bloat total from the last saved scan; this reads a file and scans nothing.
+  if (typeof api().get_bloat_status === "function") {
+    api().get_bloat_status().then((st) => {
+      if (st && st.state === "done" && Array.isArray(st.items) && !state.bloatData) applyBloatResults(st);
+    }).catch(() => {});
+  }
   if (typeof api().get_memory_status === "function") {
     api().get_memory_status().then((mem) => {
       if (mem && typeof mem.used_pct === "number") {

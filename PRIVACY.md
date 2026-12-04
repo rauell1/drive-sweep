@@ -18,6 +18,7 @@ DriveSweep stores the following in `%LOCALAPPDATA%\DriveSweep` (or the equivalen
 | --- | --- | --- |
 | `settings.json` | Theme, language, Always Keep list, custom cleanup folders, reminder settings | Remembers your choices |
 | `history.jsonl` | Date, amount freed and paths of items you cleaned | Cleanup Log and lifetime total |
+| `bloat_cache.json` | Paths and sizes found by the last All-Drives Bloat scan | Shows results at once next time instead of scanning every drive again |
 | `drivesweep.log` (plus up to 3 backups of 1 MB each) | Errors and actions, which can include file and folder paths | Troubleshooting |
 
 You can delete this data at any time: **Settings & Updates > Clear Logs**, **Cleanup Log > Clear History**, or by deleting the folder. When you uninstall DriveSweep, the uninstaller offers to delete it for you.
