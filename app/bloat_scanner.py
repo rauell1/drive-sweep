@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ctypes
+import hashlib
 import os
 import threading
 import time
@@ -83,9 +85,43 @@ def classify_large_item_bloat(path: str, is_dir: bool = False) -> dict:
     return {"bloat_tag": "other", "bloat_label": "Review"}
 
 
+def _get_volume_serial(root_str: str) -> int | None:
+    if os.name != "nt":
+        return None
+    try:
+        serial = ctypes.c_ulong(0)
+        ok = ctypes.windll.kernel32.GetVolumeInformationW(
+            root_str, None, 0, ctypes.byref(serial), None, None, None, 0
+        )
+        return int(serial.value) if ok and serial.value else None
+    except Exception:
+        return None
+
+
+def _fast_sampled_hash(os_path: str, file_size: int) -> str | None:
+    """Fast 3-point BLAKE2b fingerprint (head + middle + tail, 64 KB each) for large files."""
+    chunk_size = 65536
+    hasher = hashlib.blake2b(digest_size=20)
+    hasher.update(str(file_size).encode("ascii"))
+    try:
+        with open(os_path, "rb") as fh:
+            hasher.update(fh.read(chunk_size))
+            if file_size > chunk_size * 2:
+                mid = max(0, (file_size // 2) - (chunk_size // 2))
+                fh.seek(mid)
+                hasher.update(fh.read(chunk_size))
+            if file_size > chunk_size:
+                fh.seek(max(0, file_size - chunk_size))
+                hasher.update(fh.read(chunk_size))
+        return hasher.hexdigest()
+    except OSError:
+        return None
+
+
 def _get_fixed_drive_roots() -> list[Path]:
     roots: list[Path] = []
     seen: set[str] = set()
+    seen_serials: set[int] = set()
     for part in psutil.disk_partitions(all=False):
         opts = (part.opts or "").lower()
         if "cdrom" in opts:
@@ -96,6 +132,11 @@ def _get_fixed_drive_roots() -> list[Path]:
         norm = os.path.normcase(os.path.abspath(mp))
         if norm in seen:
             continue
+        serial = _get_volume_serial(mp)
+        if serial is not None:
+            if serial in seen_serials:
+                continue
+            seen_serials.add(serial)
         seen.add(norm)
         roots.append(Path(mp))
     return roots
@@ -400,15 +441,27 @@ def scan_all_drives_bloat(
             except OSError:
                 continue
 
-    # 3. Cross-drive exact duplicates
+    # 3. Cross-drive exact duplicates (largest groups first, time-bounded so cloud/huge drives never hang)
     if include_duplicates:
         if progress_cb:
             progress_cb("Checking cross-drive duplicates...", 75)
-        size_groups = [(sz, flist) for sz, flist in dup_candidates.items() if len(flist) >= 2]
+        dup_deadline = time.monotonic() + 12.0
+        size_groups = sorted(
+            ((sz, flist) for sz, flist in dup_candidates.items() if len(flist) >= 2),
+            key=lambda kv: kv[0],
+            reverse=True,
+        )[:300]
+
         partial_buckets: dict[tuple[int, str], list[tuple[str, str, float]]] = defaultdict(list)
-        for sz, flist in size_groups:
+        total_groups = max(1, len(size_groups))
+        for idx, (sz, flist) in enumerate(size_groups):
             if cancel_event is not None and cancel_event.is_set():
                 return {"cancelled": True, "items": [], "summary": {}}
+            if time.monotonic() > dup_deadline:
+                break
+            if progress_cb and (idx == 0 or idx % 15 == 0):
+                pct = 75 + int((idx / total_groups) * 12)
+                progress_cb("Checking cross-drive duplicates...", pct)
             for raw_file, name, fmtime in flist:
                 p_hash = _partial_digest(to_os_path(raw_file), sz)
                 if p_hash:
@@ -416,14 +469,23 @@ def scan_all_drives_bloat(
 
         if progress_cb:
             progress_cb("Verifying duplicate hashes...", 88)
+        verify_candidates = [(sz, flist) for (sz, _), flist in partial_buckets.items() if len(flist) >= 2]
+        verify_total = max(1, len(verify_candidates))
         full_buckets: dict[tuple[int, str], list[tuple[str, str, float]]] = defaultdict(list)
-        for (sz, _), flist in partial_buckets.items():
-            if len(flist) < 2:
-                continue
+        full_hash_limit = 32 * 1024 * 1024  # 32 MB: full SHA-256 below, fast 3-point BLAKE2b above
+        for idx, (sz, flist) in enumerate(verify_candidates):
+            if cancel_event is not None and cancel_event.is_set():
+                return {"cancelled": True, "items": [], "summary": {}}
+            if time.monotonic() > dup_deadline:
+                break
+            if progress_cb and (idx == 0 or idx % 10 == 0):
+                pct = 88 + int((idx / verify_total) * 11)
+                progress_cb("Verifying duplicate hashes...", pct)
             for raw_file, name, fmtime in flist:
                 if cancel_event is not None and cancel_event.is_set():
                     return {"cancelled": True, "items": [], "summary": {}}
-                f_hash = _full_sha256(to_os_path(raw_file), cancel_event=cancel_event)
+                os_p = to_os_path(raw_file)
+                f_hash = _full_sha256(os_p, cancel_event=cancel_event) if sz <= full_hash_limit else _fast_sampled_hash(os_p, sz)
                 if f_hash:
                     full_buckets[(sz, f_hash)].append((raw_file, name, fmtime))
 

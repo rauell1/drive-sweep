@@ -1299,3 +1299,126 @@ html, body {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
+
+
+/* Modern UI Visual Polish */
+button:focus:not(:focus-visible),
+select:focus:not(:focus-visible),
+input:focus:not(:focus-visible) {
+  outline: none;
+}
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.sidebar {
+  background: linear-gradient(180deg, var(--surface) 0%, color-mix(in srgb, var(--surface-2) 55%, var(--surface)) 100%);
+}
+.nav-item {
+  border-radius: 10px;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+.nav-item:hover {
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface-2));
+}
+.nav-item.active {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  box-shadow: inset 3px 0 0 var(--accent), 0 1px 2px rgba(15, 23, 42, 0.04);
+  color: var(--text);
+  font-weight: 700;
+}
+.nav-item.active .nav-icon {
+  color: var(--accent);
+}
+.nav-item.active .nav-badge {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--accent);
+}
+
+.segmented-tabs {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 3px;
+}
+.subtab-btn {
+  border-radius: 7px;
+  padding: 6px 13px;
+  font-weight: 600;
+  color: var(--muted);
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.subtab-btn:hover {
+  color: var(--text);
+}
+.subtab-btn.active {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 700;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.table-card,
+.progress-card,
+.ram-hero-card,
+.ram-kpi-box,
+.chart-card,
+.hero-card,
+.group-card {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.045), 0 1px 2px rgba(15, 23, 42, 0.025);
+}
+.data-table tbody tr {
+  transition: background 0.12s ease;
+}
+.data-table tbody tr:hover {
+  background: color-mix(in srgb, var(--accent) 4.5%, transparent);
+}
+
+.progress-card {
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.progress-track {
+  height: 8px;
+  border-radius: 999px;
+}
+.progress-fill {
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.ram-hero-card {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 7%, var(--surface)) 0%, var(--surface) 65%);
+  border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
+}
+.ram-kpi-box {
+  transition: border-color 0.14s ease, transform 0.12s ease;
+}
+.ram-kpi-box:hover {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+}
+
+.btn {
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease, box-shadow 0.14s ease;
+}
+.btn:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+.btn-primary,
+.btn-cta {
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.22);
+}
+.select,
+.search-box input {
+  border-radius: 9px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.low-disk-banner {
+  border-radius: 11px;
+  box-shadow: 0 1px 2px rgba(245, 158, 11, 0.08);
+}

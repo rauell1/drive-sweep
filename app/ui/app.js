@@ -17,7 +17,7 @@ const ICON_MOON = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" s
 const state = {
   theme: "dark",
   language: "en",
-  version: "0.8.3",
+  version: "0.8.4",
   activeTab: "smart",
   dataDir: "",
   installKind: "source",
@@ -2531,7 +2531,9 @@ async function loadLargeSpaces(force = false) {
     renderLargeSpacesTable();
     return;
   }
-  metaEl.textContent = L("Scanning Downloads, user spaces, and all drives...");
+  if (state.largeMode !== "bloat") {
+    metaEl.textContent = L("Scanning Downloads, user spaces, and all drives...");
+  }
   tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:28px;">${LH("Scanning large files and folders...")}</td></tr>`;
   try {
     const res = await api().scan_large_spaces(25.0, 100.0);
