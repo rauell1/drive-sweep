@@ -43,6 +43,7 @@ _SKIP_DIR_NAMES = {
     "programdata",
     ".git",
     "winsxs",
+    "windowsapps",
 }
 
 _INSTALLED_PATH_MARKERS = (

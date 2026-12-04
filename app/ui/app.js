@@ -17,7 +17,7 @@ const ICON_MOON = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" s
 const state = {
   theme: "dark",
   language: "en",
-  version: "0.8.2",
+  version: "0.8.3",
   activeTab: "smart",
   dataDir: "",
   installKind: "source",
@@ -31,7 +31,7 @@ const state = {
   drives: [],
   smartItems: [],
   largeData: null,
-  largeMode: "files",
+  largeMode: "bloat",
   largestMode: "files",
   windowsData: null,
   windowsAgeDays: 30,
@@ -427,35 +427,26 @@ function switchTab(tabName) {
     subEl.textContent = window.DriveSweepI18n ? window.DriveSweepI18n.t("smart_subtitle") : "Clean temporary files, browser caches, and leftover installers without touching your personal folders.";
     toolbarEl?.classList.remove("hidden");
   } else if (tabName === "large") {
-    titleEl.textContent = window.DriveSweepI18n ? window.DriveSweepI18n.t("large_title") : "Large Files & Folders";
-    subEl.textContent = window.DriveSweepI18n
-      ? window.DriveSweepI18n.t("large_subtitle")
-      : "Review large files and folders in Downloads, user spaces, and all drives. Nothing is selected unless you check it.";
+    titleEl.textContent = L("All-Drives Bloat & Large Files");
+    subEl.textContent = L("Scan every drive for leftover bloat, stale dev caches, cross-drive duplicates, and large files.");
     largeToolbarEl?.classList.remove("hidden");
+    setLargeSubMode(state.largeMode || "bloat");
+    startBloatScanIfNeeded(false);
     if (state.largeData === null) {
       loadLargeSpaces();
     } else {
       renderLargeSpacesTable();
     }
   } else if (tabName === "windows") {
-    titleEl.textContent = window.DriveSweepI18n ? window.DriveSweepI18n.t("windows_title") : "Windows Space & Tools";
-    subEl.textContent = window.DriveSweepI18n
-      ? window.DriveSweepI18n.t("windows_subtitle")
-      : "Inspect and reclaim Windows system storage including Recycle Bin, old Download installers, WinSxS updates, hibernation, and virtual disks.";
+    titleEl.textContent = L("System & RAM Optimizer");
+    subEl.textContent = L("Free unused RAM, manage startup programs, and reclaim Windows system storage.");
     windowsToolbarEl?.classList.remove("hidden");
+    loadMemoryView();
     if (state.windowsData === null) {
       loadWindowsToolsView(false);
     } else {
       renderWindowsToolsView();
     }
-  } else if (tabName === "bloat") {
-    titleEl.textContent = L("All-Drives Bloat");
-    subEl.textContent = L("Find leftover installers, temp files, stale dev caches, and cross-drive duplicates across every drive.");
-    renderBloatView();
-  } else if (tabName === "memory") {
-    titleEl.textContent = L("RAM & Startup Optimizer");
-    subEl.textContent = L("Free unused RAM, spot heavy background apps, and manage Windows startup programs.");
-    loadMemoryView();
   } else {
     titleEl.textContent = window.DriveSweepI18n ? window.DriveSweepI18n.t("explorer_title") : "Drive Scanner";
     subEl.textContent = window.DriveSweepI18n ? window.DriveSweepI18n.t("explorer_subtitle") : "Scan any drive or folder to see what takes up space, check safety levels, and find duplicates.";
@@ -1763,6 +1754,7 @@ async function openSystemToolsModal() {
 /* ==================== TAB 1: SMART CACHE SCAN ==================== */
 
 async function loadSmartScan() {
+  startBloatScanIfNeeded(false);
   const rescanBtn = document.getElementById("btn-smart-scan");
   if (rescanBtn) {
     rescanBtn.disabled = true;
@@ -2022,6 +2014,7 @@ function renderSmartGroups() {
 
 async function startDriveScan(rootPath, force = false) {
   if (!rootPath) return;
+  startBloatScanIfNeeded(false);
   state.activeDriveRoot = rootPath;
   renderDrives(state.drives);
 
@@ -2531,6 +2524,9 @@ async function loadLargeSpaces(force = false) {
   const metaEl = document.getElementById("large-meta");
   const tbody = document.getElementById("large-tbody");
   if (!metaEl || !tbody) return;
+  if (force) {
+    startBloatScanIfNeeded(true);
+  }
   if (!force && state.largeData !== null) {
     renderLargeSpacesTable();
     return;
@@ -2593,7 +2589,9 @@ function renderLargeSpacesTable() {
   const countLabel = isFolders
     ? (filtered.length === 1 ? L("1 large folder") : L("{count} large folders", { count: filtered.length }))
     : (filtered.length === 1 ? L("1 large file") : L("{count} large files", { count: filtered.length }));
-  metaEl.textContent = `${countLabel} (${formatBytes(totalBytes)}) | ${L("Nothing auto-selected")}`;
+  if (state.largeMode !== "bloat") {
+    metaEl.textContent = `${countLabel} (${formatBytes(totalBytes)}) | ${L("Nothing auto-selected")}`;
+  }
 
   tbody.innerHTML = "";
   if (filtered.length === 0) {
@@ -3430,8 +3428,40 @@ function selectLargeLikelyBloat() {
   );
 }
 
+function setLargeSubMode(mode) {
+  const next = mode === "files" || mode === "folders" ? mode : "bloat";
+  state.largeMode = next;
+  const isBloat = next === "bloat";
+  document.getElementById("btn-large-mode-bloat")?.classList.toggle("active", isBloat);
+  document.getElementById("btn-large-mode-files")?.classList.toggle("active", next === "files");
+  document.getElementById("btn-large-mode-folders")?.classList.toggle("active", next === "folders");
+
+  document.getElementById("bloat-category-filter")?.classList.toggle("hidden", !isBloat);
+  document.getElementById("btn-bloat-select-safe")?.classList.toggle("hidden", !isBloat || !(state.bloatData?.items?.length));
+  document.getElementById("bloat-summary")?.classList.toggle("hidden", !isBloat || !state.bloatData);
+  document.getElementById("bloat-table-card")?.classList.toggle("hidden", !isBloat);
+
+  document.getElementById("large-space-filter")?.classList.toggle("hidden", isBloat);
+  document.getElementById("large-min-mb")?.classList.toggle("hidden", isBloat);
+  document.getElementById("large-bloat-filter")?.classList.toggle("hidden", isBloat);
+  document.getElementById("btn-large-select-bloat")?.classList.toggle("hidden", isBloat);
+  document.getElementById("large-table-card")?.classList.toggle("hidden", isBloat);
+
+  if (isBloat) {
+    renderBloatView();
+  } else {
+    renderLargeSpacesTable();
+  }
+}
+
+async function startBloatScanIfNeeded(force = false) {
+  if (typeof api().start_bloat_scan !== "function") return;
+  if (!force && (state.bloatTimer || state.bloatData)) return;
+  await startBloatScan();
+}
+
 async function startBloatScan() {
-  document.getElementById("btn-bloat-scan")?.classList.add("hidden");
+  if (typeof api().start_bloat_scan !== "function") return;
   document.getElementById("btn-bloat-cancel")?.classList.remove("hidden");
   document.getElementById("bloat-progress")?.classList.remove("hidden");
   await api().start_bloat_scan(true, 1.0, 1.0, 1.0);
@@ -3485,23 +3515,31 @@ async function pollBloatScan() {
 
 function renderBloatView() {
   const tbody = document.getElementById("bloat-tbody");
-  const metaEl = document.getElementById("bloat-meta");
+  const metaEl = document.getElementById("large-meta");
   const summaryEl = document.getElementById("bloat-summary");
   const selectBtn = document.getElementById("btn-bloat-select-safe");
   if (!tbody) return;
 
   const data = state.bloatData;
   if (!data || !Array.isArray(data.items)) {
-    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:28px;">${LH("Click Scan All Drives to find leftover installers, temp files, stale dev caches, and cross-drive duplicates.")}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:28px;">${LH("Scanning all drives for leftover installers, temp files, stale dev caches, and cross-drive duplicates...")}</td></tr>`;
     summaryEl?.classList.add("hidden");
     selectBtn?.classList.add("hidden");
     return;
   }
 
   const catFilter = document.getElementById("bloat-category-filter")?.value || "";
-  const items = data.items.filter((it) => !catFilter || it.category === catFilter);
+  const query = (document.getElementById("large-filter")?.value || "").trim().toLowerCase();
+  const items = data.items.filter((it) => {
+    if (catFilter && it.category !== catFilter) return false;
+    if (query) {
+      const hay = `${it.name || ""} ${it.path || ""} ${it.drive || ""} ${it.category_label || ""}`.toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
   const cats = data.summary?.categories || {};
-  if (summaryEl) {
+  if (summaryEl && state.largeMode === "bloat") {
     summaryEl.classList.remove("hidden");
     summaryEl.innerHTML = `
       <div class="ram-kpi-box"><span class="muted small-text">${LH("Total Bloat Found")}</span><strong>${escapeHtml(data.summary?.total_human || "0 B")}</strong></div>
@@ -3511,13 +3549,15 @@ function renderBloatView() {
       <div class="ram-kpi-box"><span class="muted small-text">${LH("Cross-Drive Duplicates")}</span><strong>${escapeHtml(cats.duplicates?.human || "0 B")}</strong></div>
     `;
   }
-  if (metaEl) {
+  if (metaEl && state.largeMode === "bloat") {
     metaEl.textContent = L("{count} bloat items across {drives} drives", {
       count: items.length,
       drives: data.summary?.drives_scanned || 1,
     });
   }
-  selectBtn?.classList.toggle("hidden", items.length === 0);
+  if (selectBtn) {
+    selectBtn.classList.toggle("hidden", state.largeMode !== "bloat" || items.length === 0);
+  }
 
   tbody.innerHTML = "";
   if (items.length === 0) {
@@ -3806,6 +3846,7 @@ function bindEvents() {
     );
   });
 
+  document.getElementById("btn-smart-boost-ram")?.addEventListener("click", handleTrimRam);
   document.getElementById("btn-smart-scan").addEventListener("click", loadSmartScan);
   document.getElementById("btn-hero-restore-rb")?.addEventListener("click", async () => {
     await api().open_recycle_bin();
@@ -3813,29 +3854,22 @@ function bindEvents() {
   });
   document.getElementById("smart-filter").addEventListener("input", renderSmartGroups);
   document.getElementById("btn-large-rescan")?.addEventListener("click", () => loadLargeSpaces(true));
-  document.getElementById("large-filter")?.addEventListener("input", renderLargeSpacesTable);
+  document.getElementById("large-filter")?.addEventListener("input", () => {
+    if (state.largeMode === "bloat") renderBloatView();
+    else renderLargeSpacesTable();
+  });
   document.getElementById("large-space-filter")?.addEventListener("change", renderLargeSpacesTable);
   document.getElementById("large-min-mb")?.addEventListener("change", renderLargeSpacesTable);
   document.getElementById("large-bloat-filter")?.addEventListener("change", renderLargeSpacesTable);
   document.getElementById("btn-large-select-bloat")?.addEventListener("click", selectLargeLikelyBloat);
-  document.getElementById("btn-bloat-scan")?.addEventListener("click", startBloatScan);
   document.getElementById("btn-bloat-cancel")?.addEventListener("click", cancelBloatScan);
   document.getElementById("bloat-category-filter")?.addEventListener("change", renderBloatView);
   document.getElementById("btn-bloat-select-safe")?.addEventListener("click", selectSafeBloatItems);
   document.getElementById("btn-ram-refresh")?.addEventListener("click", loadMemoryView);
   document.getElementById("btn-ram-trim")?.addEventListener("click", handleTrimRam);
-  document.getElementById("btn-large-mode-files")?.addEventListener("click", () => {
-    state.largeMode = "files";
-    document.getElementById("btn-large-mode-files")?.classList.add("active");
-    document.getElementById("btn-large-mode-folders")?.classList.remove("active");
-    renderLargeSpacesTable();
-  });
-  document.getElementById("btn-large-mode-folders")?.addEventListener("click", () => {
-    state.largeMode = "folders";
-    document.getElementById("btn-large-mode-folders")?.classList.add("active");
-    document.getElementById("btn-large-mode-files")?.classList.remove("active");
-    renderLargeSpacesTable();
-  });
+  document.getElementById("btn-large-mode-bloat")?.addEventListener("click", () => setLargeSubMode("bloat"));
+  document.getElementById("btn-large-mode-files")?.addEventListener("click", () => setLargeSubMode("files"));
+  document.getElementById("btn-large-mode-folders")?.addEventListener("click", () => setLargeSubMode("folders"));
   document.getElementById("btn-explorer-largest-files")?.addEventListener("click", () => {
     state.largestMode = "files";
     document.getElementById("btn-explorer-largest-files")?.classList.add("active");
@@ -4331,6 +4365,18 @@ async function initApp() {
     state.autoCheckUpdates = await showFirstRunNotice();
   }
   await loadSmartScan();
+  if (typeof api().get_memory_status === "function") {
+    api().get_memory_status().then((mem) => {
+      if (mem && typeof mem.used_pct === "number") {
+        state.memoryData = mem;
+        const navBadge = document.getElementById("nav-ram-badge");
+        if (navBadge) {
+          navBadge.textContent = `${Math.round(mem.used_pct)}%`;
+          navBadge.classList.remove("hidden");
+        }
+      }
+    }).catch(() => {});
+  }
 
   if (state.autoCheckUpdates) {
     api().check_for_updates().then((u) => {
