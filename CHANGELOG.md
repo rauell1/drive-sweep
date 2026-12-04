@@ -6,6 +6,15 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-04
+
+### Fixed
+- Fixed **All-Drives Bloat** stalling at `Verifying duplicate hashes... 88%` on large files or cloud-mounted drives by using a fast 3-point BLAKE2b fingerprint for files over 32 MB, deduplicating drives that share the same volume serial number, bounding the duplicate phase to 12 seconds (largest groups first), and updating live progress from `75%` to `99%`.
+- Updated sidebar navigation translations so **Bloat & Large Files** and **System & RAM** display their unified names instead of the old labels.
+
+### Changed
+- Polished UI visuals: removed harsh mouse-click focus outlines (`:focus-visible` only), refined active sidebar pill styling, improved segmented tab contrast, added subtle card elevation, smooth row hovers, and gradient accents on the RAM Optimizer hero card.
+
 ## [0.8.3] - 2026-12-04
 
 ### Changed
@@ -139,7 +148,8 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 ## 0.2.0 to 0.2.8 - 2026-11-15
 - First public release with Administrator mode and CI (0.2.0), then local only privacy guarantees, a SHA-256 verified updater, wider cache detection and interface polish.
 
-[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.8.3...HEAD
+[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.8.4...HEAD
+[0.8.4]: https://github.com/rauell1/drive-sweep/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/rauell1/drive-sweep/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/rauell1/drive-sweep/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/rauell1/drive-sweep/compare/v0.8.0...v0.8.1
