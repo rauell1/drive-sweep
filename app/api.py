@@ -74,7 +74,6 @@ from app.memory_tools import (
     get_memory_status,
     get_startup_items,
     set_startup_item_enabled,
-    trim_ram,
 )
 from app.updater import (
     check_for_updates as updater_check,
@@ -1055,9 +1054,6 @@ class DriveSweepAPI:
 
     def get_memory_status(self) -> dict:
         return get_memory_status()
-
-    def trim_ram(self, purge_standby: bool = True) -> dict:
-        return trim_ram(purge_standby=bool(purge_standby))
 
     def close_app_group(self, process_name: str, confirmed: bool = False) -> dict:
         # The interface confirms first; apps are asked to close, never force-killed.

@@ -91,9 +91,11 @@ Selected items go through the same cleanup as Quick Clean: Recycle Bin by defaul
 ### 4. System & RAM
 Click **System & RAM** in the sidebar.
 
-**RAM & Startup:**
-- **Memory overview:** Live physical memory and page file use, and the apps using the most memory.
-- **Boost RAM:** Asks Windows to page out what running apps are not actively using and, when DriveSweep runs as Administrator, to clear the standby cache. Memory frees up right away, but Windows refills it as you work, and apps may feel slower for a moment while they reload. It helps most just before starting something memory hungry; it is not routine maintenance. The same button is on the Quick Clean toolbar.
+**What's using my memory:**
+- **Overview:** How your memory splits into **In use**, **Cached** (recently used files that Windows hands back instantly when an app needs them) and **Free**, plus how much apps have reserved compared with the limit (RAM plus page file). It updates every 10 seconds while the page is open.
+- **A plain verdict:** **Memory is fine**, **busy** or **running low**, based on what actually slows a PC down: little memory left to hand out, or reservations close to the limit. A full-looking bar is normal; Windows uses spare memory as cache on purpose.
+- **Apps using the most memory:** Each program once, with all its processes added together, sized by the memory it uses on its own, like the Memory column in Task Manager. Memory shared between processes is not counted several times, so browsers are not overstated. Windows processes and other accounts are labelled.
+- DriveSweep does not "boost" or trim memory: Windows manages RAM well by itself, and forcing memory out only makes apps slower while they load it back. If memory is running low, closing an app you are not using is what helps.
 - **Close App:** Asks every window of an app to close, exactly like clicking its X button, after you confirm. The app can ask you to save, and anything it does not close stays open: DriveSweep never force-kills it. Only apps running under your own account can be closed; Windows system processes, services and other accounts are never touched.
 - **Startup Programs:** Turn programs that start with Windows on or off. This uses the same setting as Task Manager's Startup tab, so nothing is deleted and you can turn an entry back on at any time. Entries for all users need Administrator rights.
 

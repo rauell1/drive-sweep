@@ -1,4 +1,9 @@
-"""Windows RAM & Performance Optimizer: live memory telemetry, safe working-set trim, standby purge, and startup manager."""
+"""What is using memory, closing apps safely, and the Windows startup programs list.
+
+DriveSweep shows where memory goes and lets you close apps you are not using. It does not
+"boost" or trim memory: Windows manages RAM well by itself, and forcing memory out only makes
+apps slower while they load it back.
+"""
 
 from __future__ import annotations
 
@@ -17,7 +22,7 @@ if os.name == "nt":
 else:  # pragma: no cover
     winreg = None
 
-_CRITICAL_TRIM_SKIP = {
+_CRITICAL_PROCESSES = {
     "system",
     "system idle process",
     "registry",
@@ -35,7 +40,7 @@ _CRITICAL_TRIM_SKIP = {
     "drivesweep.exe",
 }
 
-_CRITICAL_CLOSE_SKIP = _CRITICAL_TRIM_SKIP | {
+_CRITICAL_CLOSE_SKIP = _CRITICAL_PROCESSES | {
     "explorer.exe",
     "sihost.exe",
     "taskhostw.exe",
@@ -84,194 +89,213 @@ def _display_app_name(proc_name: str) -> str:
     return base
 
 
-def get_memory_status() -> dict:
-    """Return physical RAM, pagefile/swap stats, and top RAM-consuming app groups."""
+# Account names Windows uses for its own services. Their processes are shown as "Windows".
+_SERVICE_ACCOUNTS = {"system", "local service", "network service"}
+# Measuring private memory reads each process's page list, so it is limited to the biggest
+# processes, which hold most of the memory (the rest keep their working set size, which is close
+# for small processes). This keeps each refresh light enough to run every few seconds.
+_PRIVATE_MEASURE_LIMIT = 60
+
+
+class _PerformanceInfo(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("CommitTotal", ctypes.c_size_t),
+        ("CommitLimit", ctypes.c_size_t),
+        ("CommitPeak", ctypes.c_size_t),
+        ("PhysicalTotal", ctypes.c_size_t),
+        ("PhysicalAvailable", ctypes.c_size_t),
+        ("SystemCache", ctypes.c_size_t),
+        ("KernelTotal", ctypes.c_size_t),
+        ("KernelPaged", ctypes.c_size_t),
+        ("KernelNonpaged", ctypes.c_size_t),
+        ("PageSize", ctypes.c_size_t),
+        ("HandleCount", wintypes.DWORD),
+        ("ProcessCount", wintypes.DWORD),
+        ("ThreadCount", wintypes.DWORD),
+    ]
+
+
+def _performance_info() -> dict | None:
+    """Windows' own memory totals (GetPerformanceInfo), in bytes. None outside Windows."""
+    if os.name != "nt":
+        return None
+    info = _PerformanceInfo()
+    info.cb = ctypes.sizeof(_PerformanceInfo)
+    try:
+        if not ctypes.windll.psapi.GetPerformanceInfo(ctypes.byref(info), info.cb):
+            return None
+    except (AttributeError, OSError):
+        return None
+    page = int(info.PageSize) or 4096
+    return {
+        "commit_total": int(info.CommitTotal) * page,
+        "commit_limit": int(info.CommitLimit) * page,
+        "physical_total": int(info.PhysicalTotal) * page,
+        "physical_available": int(info.PhysicalAvailable) * page,
+        "system_cache": int(info.SystemCache) * page,
+        "kernel_nonpaged": int(info.KernelNonpaged) * page,
+    }
+
+
+def _memory_verdict(available_pct: float, commit_pct: float | None) -> dict:
+    """Plain verdict from what actually predicts slowdowns: little memory left to hand out
+    (available) or commitments close to the limit (RAM plus page file)."""
+    commit = commit_pct if commit_pct is not None else 0.0
+    if available_pct < 5 or commit >= 95:
+        return {
+            "level": "tight",
+            "title": "Memory is running low",
+            "advice": "Windows is short of memory and may slow down or close apps. Close an app you are not using from the list below, or restart heavy apps that have been open for a long time.",
+        }
+    if available_pct < 15 or commit >= 85:
+        return {
+            "level": "busy",
+            "title": "Memory is busy",
+            "advice": "There is still room, but heavy apps could make Windows slower. The list below shows which apps hold the most memory.",
+        }
+    return {
+        "level": "ok",
+        "title": "Memory is fine",
+        "advice": "Windows has plenty of room. Memory shown as cached holds recently used files and is handed back instantly when an app needs it, so you do not need to free it.",
+    }
+
+
+def _process_owner_kind(proc: psutil.Process, username: str) -> str:
+    """"mine" for this user's processes, "windows" for system services, "other" for other accounts."""
+    try:
+        owner = str(proc.username() or "").lower()
+    except (psutil.Error, OSError):
+        return "windows"
+    if not owner:
+        return "windows"
+    if username and owner == username:
+        return "mine"
+    if owner.split("\\")[-1] in _SERVICE_ACCOUNTS:
+        return "windows"
+    return "other"
+
+
+def get_memory_status(top_n: int = 25) -> dict:
+    """What is using memory: an overview of the whole PC and the apps holding the most.
+
+    Each app's figure is the memory it uses on its own (private working set), like the Memory
+    column in Task Manager, so memory shared between processes is not counted several times.
+    Processes are grouped by program, so a browser with 30 processes appears once.
+    """
     vm = psutil.virtual_memory()
     sm = psutil.swap_memory()
     my_pid = os.getpid()
+    username = _current_username()
 
-    groups: dict[str, dict] = defaultdict(
-        lambda: {"name": "", "display_name": "", "process_count": 0, "rss_bytes": 0, "pids": []}
-    )
+    procs: list[tuple[psutil.Process, str, int]] = []
     for proc in psutil.process_iter(["pid", "name", "memory_info"]):
         try:
-            info = proc.info
-            pid = int(info.get("pid") or 0)
-            name = str(info.get("name") or "").strip()
-            mem = info.get("memory_info")
+            name = str(proc.info.get("name") or "").strip()
+            mem = proc.info.get("memory_info")
             if not name or mem is None:
                 continue
-            rss = int(getattr(mem, "rss", 0) or 0)
-            key = name.lower()
-            g = groups[key]
-            if not g["name"]:
-                g["name"] = name
-                g["display_name"] = _display_app_name(name)
-            g["process_count"] += 1
-            g["rss_bytes"] += rss
-            g["pids"].append(pid)
+            procs.append((proc, name, int(getattr(mem, "rss", 0) or 0)))
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue
 
-    top_apps = []
-    username = _current_username()
-    for key, g in sorted(groups.items(), key=lambda kv: kv[1]["rss_bytes"], reverse=True)[:25]:
-        # Offer Close only for apps running under this user's own account, never services or SYSTEM.
-        owned = False
-        if key not in _CRITICAL_CLOSE_SKIP and my_pid not in g["pids"]:
-            for pid in g["pids"][:5]:
-                try:
-                    if _owned_by(psutil.Process(pid), username):
-                        owned = True
-                        break
-                except (psutil.Error, OSError):
-                    continue
-        can_close = owned
-        top_apps.append(
-            {
-                "name": g["name"],
-                "display_name": g["display_name"],
-                "process_count": g["process_count"],
-                "rss_bytes": g["rss_bytes"],
-                "rss_human": format_bytes(g["rss_bytes"]),
-                "can_close": can_close,
+    # Private memory for the biggest processes; the working set for the rest.
+    procs.sort(key=lambda t: t[2], reverse=True)
+    measured = 0
+    groups: dict[str, dict] = {}
+    for proc, name, rss in procs:
+        private = rss
+        exact = False
+        if measured < _PRIVATE_MEASURE_LIMIT:
+            measured += 1
+            try:
+                private = int(proc.memory_full_info().uss)
+                exact = True
+            except (psutil.Error, OSError, AttributeError):
+                private = rss
+        key = name.lower()
+        g = groups.get(key)
+        if g is None:
+            g = groups[key] = {
+                "name": name,
+                "display_name": _display_app_name(name),
+                "process_count": 0,
+                "private_bytes": 0,
+                "working_set_bytes": 0,
+                "pids": [],
+                "exact": True,
             }
-        )
+        g["process_count"] += 1
+        g["private_bytes"] += private
+        g["working_set_bytes"] += rss
+        g["pids"].append(proc.pid)
+        g["exact"] = g["exact"] and exact
 
     total_b = int(vm.total)
-    avail_b = int(vm.available)
+    perf = _performance_info()
+    avail_b = int(perf["physical_available"]) if perf else int(vm.available)
     used_b = max(0, total_b - avail_b)
+    cached_b = min(int(perf["system_cache"]), avail_b) if perf else 0
+    free_b = max(0, avail_b - cached_b)
+    commit_pct = None
+    if perf and perf["commit_limit"]:
+        commit_pct = round(perf["commit_total"] * 100.0 / perf["commit_limit"], 1)
+    available_pct = round(avail_b * 100.0 / total_b, 1) if total_b else 0.0
+
+    top_apps = []
+    ranked = sorted(groups.items(), key=lambda kv: kv[1]["private_bytes"], reverse=True)
+    for key, g in ranked[: max(1, int(top_n))]:
+        kind = "windows" if key in _CRITICAL_CLOSE_SKIP else "other"
+        if kind != "windows":
+            for pid in g["pids"][:5]:
+                try:
+                    kind = _process_owner_kind(psutil.Process(pid), username)
+                except (psutil.Error, OSError):
+                    continue
+                if kind == "mine":
+                    break
+        top_apps.append({
+            "name": g["name"],
+            "display_name": g["display_name"],
+            "process_count": g["process_count"],
+            "private_bytes": g["private_bytes"],
+            "private_human": format_bytes(g["private_bytes"]),
+            "working_set_bytes": g["working_set_bytes"],
+            "share_pct": round(g["private_bytes"] * 100.0 / total_b, 1) if total_b else 0.0,
+            "exact": g["exact"],
+            "kind": kind,
+            # Close is offered only for this user's own apps, never Windows or other accounts.
+            "can_close": kind == "mine" and key not in _CRITICAL_CLOSE_SKIP and my_pid not in g["pids"],
+        })
+
+    verdict = _memory_verdict(available_pct, commit_pct)
     return {
         "total_bytes": total_b,
         "available_bytes": avail_b,
         "used_bytes": used_b,
-        "used_pct": round(float(vm.percent), 1),
+        "cached_bytes": cached_b,
+        "free_bytes": free_b,
+        "used_pct": round(used_b * 100.0 / total_b, 1) if total_b else 0.0,
+        "available_pct": available_pct,
         "total_human": format_bytes(total_b),
         "available_human": format_bytes(avail_b),
         "used_human": format_bytes(used_b),
+        "cached_human": format_bytes(cached_b),
+        "free_human": format_bytes(free_b),
+        "commit_bytes": perf["commit_total"] if perf else None,
+        "commit_limit_bytes": perf["commit_limit"] if perf else None,
+        "commit_human": format_bytes(perf["commit_total"]) if perf else "",
+        "commit_limit_human": format_bytes(perf["commit_limit"]) if perf else "",
+        "commit_pct": commit_pct,
         "swap_total_bytes": int(sm.total),
         "swap_used_bytes": int(sm.used),
         "swap_pct": round(float(sm.percent), 1),
         "swap_total_human": format_bytes(int(sm.total)),
         "swap_used_human": format_bytes(int(sm.used)),
+        "verdict": verdict,
+        "process_count": len(procs),
         "is_admin": is_admin(),
         "top_apps": top_apps,
-    }
-
-
-def _enable_privilege(priv_name: str) -> bool:
-    """Enable a Windows token privilege (used for Standby List purge when elevated)."""
-    if os.name != "nt":
-        return False
-    try:
-        advapi32 = ctypes.windll.advapi32
-        kernel32 = ctypes.windll.kernel32
-        TOKEN_ADJUST_PRIVILEGES = 0x0020
-        TOKEN_QUERY = 0x0008
-        SE_PRIVILEGE_ENABLED = 0x00000002
-
-        class LUID(ctypes.Structure):
-            _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
-
-        class LUID_AND_ATTRIBUTES(ctypes.Structure):
-            _fields_ = [("Luid", LUID), ("Attributes", wintypes.DWORD)]
-
-        class TOKEN_PRIVILEGES(ctypes.Structure):
-            _fields_ = [("PrivilegeCount", wintypes.DWORD), ("Privileges", LUID_AND_ATTRIBUTES * 1)]
-
-        token = wintypes.HANDLE()
-        if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, ctypes.byref(token)):
-            return False
-        try:
-            luid = LUID()
-            if not advapi32.LookupPrivilegeValueW(None, priv_name, ctypes.byref(luid)):
-                return False
-            tp = TOKEN_PRIVILEGES(1, (LUID_AND_ATTRIBUTES(luid, SE_PRIVILEGE_ENABLED),))
-            return bool(advapi32.AdjustTokenPrivileges(token, False, ctypes.byref(tp), ctypes.sizeof(tp), None, None))
-        finally:
-            kernel32.CloseHandle(token)
-    except Exception:
-        return False
-
-
-def _purge_standby_list() -> bool:
-    """Flush Windows Standby List via NtSetSystemInformation (requires Admin)."""
-    if os.name != "nt" or not is_admin():
-        return False
-    try:
-        _enable_privilege("SeProfileSingleProcessPrivilege")
-        ntdll = ctypes.windll.ntdll
-        SystemMemoryListInformation = 80
-        MemoryPurgeStandbyList = ctypes.c_int(4)
-        status = ntdll.NtSetSystemInformation(
-            SystemMemoryListInformation,
-            ctypes.byref(MemoryPurgeStandbyList),
-            ctypes.sizeof(MemoryPurgeStandbyList),
-        )
-        return status == 0
-    except Exception:
-        return False
-
-
-def trim_ram(purge_standby: bool = True) -> dict:
-    """Safely trim working sets of non-critical processes and optionally purge Standby List."""
-    before = psutil.virtual_memory()
-    before_avail = int(before.available)
-    before_used = max(0, int(before.total) - before_avail)
-    my_pid = os.getpid()
-
-    if os.name != "nt":
-        return {
-            "ok": True,
-            "trimmed_count": 0,
-            "standby_purged": False,
-            "before_used_human": format_bytes(before_used),
-            "after_used_human": format_bytes(before_used),
-            "freed_bytes": 0,
-            "freed_human": "0 B",
-            "message": "Working-set trim is Windows-only.",
-        }
-
-    kernel32 = ctypes.windll.kernel32
-    psapi = ctypes.windll.psapi
-    PROCESS_SET_QUOTA = 0x0100
-    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-    trimmed_count = 0
-
-    for proc in psutil.process_iter(["pid", "name"]):
-        try:
-            pid = int(proc.info.get("pid") or 0)
-            name = str(proc.info.get("name") or "").lower()
-            if pid <= 4 or pid == my_pid or name in _CRITICAL_TRIM_SKIP:
-                continue
-            handle = kernel32.OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-            if not handle:
-                continue
-            try:
-                if psapi.EmptyWorkingSet(handle):
-                    trimmed_count += 1
-            finally:
-                kernel32.CloseHandle(handle)
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-            continue
-
-    standby_purged = bool(purge_standby and _purge_standby_list())
-
-    after = psutil.virtual_memory()
-    after_avail = int(after.available)
-    after_used = max(0, int(after.total) - after_avail)
-    freed = max(0, after_avail - before_avail)
-    return {
-        "ok": True,
-        "trimmed_count": trimmed_count,
-        "standby_purged": standby_purged,
-        "before_used_bytes": before_used,
-        "after_used_bytes": after_used,
-        "before_used_human": format_bytes(before_used),
-        "after_used_human": format_bytes(after_used),
-        "freed_bytes": freed,
-        "freed_human": format_bytes(freed),
-        "used_pct": round(float(after.percent), 1),
     }
 
 
@@ -390,6 +414,10 @@ _RUN_LOCATIONS = [
     ("hkcu", "Current User", r"Software\Microsoft\Windows\CurrentVersion\Run", r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"),
     ("hklm", "All Users (Admin)", r"Software\Microsoft\Windows\CurrentVersion\Run", r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"),
 ]
+
+
+# Scope names shown in the startup list (translated in the interface).
+STARTUP_SCOPE_PHRASES = ("Current User", "All Users (Admin)")
 
 
 def _read_approved_map(root_hive, approved_subkey: str) -> dict[str, bool]:

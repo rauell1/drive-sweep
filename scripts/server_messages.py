@@ -5,7 +5,8 @@ with a variable part, such as f"Folder does not exist: {target_path}", becomes t
 "Folder does not exist: {target_path}"; the interface matches it and keeps the variable as is.
 
 Collected:
-- string values of the keys error, message, reason, risk_reason and note in dict literals
+- string values of the keys error, message, reason, risk_reason, note, action, title and advice
+  in dict literals
 - note= keyword arguments (cleanup item notes)
 - assignments to a variable or key with one of those names: error = "...", result["error"] = "..."
 - every string returned by safety.explain_path_human, safety._friendly_delete_error and
@@ -35,7 +36,8 @@ EXTRA_SOURCES = ["main.py"]
 # Python code that translates with app.phrases: phrase("...") and the local helper t("...").
 PHRASE_FUNCTIONS = {"phrase", "t"}
 # "action" names the entries in the Cleanup Log ("Cleanup", "Empty Recycle Bin", ...).
-MESSAGE_KEYS = {"error", "message", "reason", "risk_reason", "note", "action"}
+# "title" and "advice" are the plain-language memory verdict (memory_tools._memory_verdict).
+MESSAGE_KEYS = {"error", "message", "reason", "risk_reason", "note", "action", "title", "advice"}
 EXPLAIN_FUNCTIONS = {"explain_path_human", "_friendly_delete_error", "_undo_target", "_undo_block_reason"}
 
 

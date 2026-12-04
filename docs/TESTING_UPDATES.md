@@ -75,7 +75,10 @@ These use the real Windows Recycle Bin. Automated tests on GitHub's Windows mach
 
 1. **All-Drives Bloat.** Open **Bloat & Large Files > All-Drives Bloat** and let it finish on a PC with two drives if you can. **Expect:** it completes (no stall near the end), nothing is selected until you pick it, every duplicate group keeps one copy, and nothing under `Windows` or `Program Files` is listed.
 2. **Select Likely Bloat.** In **Large Files**, click **Select Likely Bloat**. **Expect:** only items tagged **Likely Bloat** are selected; photos, videos and documents are not.
-3. **Boost RAM.** Click **Boost RAM**, once as a standard user and once after **Restart as Admin**. **Expect:** a "Freed ... of RAM" message, and your open apps keep working.
+3. **What's using my memory.** Open **System & RAM** with a browser and a few apps running, and keep Task Manager's **Processes** tab open next to it.
+   - **Expect:** the In use figure is close to Task Manager's **Performance > Memory > In use**, and each app's figure is close to the **Memory** column of its group in Task Manager (within about 10%).
+   - **Expect:** the numbers update about every 10 seconds. Open a large app and watch it appear near the top.
+   - **Expect:** no Boost RAM button anywhere, including the Quick Clean toolbar.
 4. **Close App.** Open Notepad, type a few characters without saving, then click **Close App** next to it in **System & RAM**.
    - **Expect:** a confirmation first. After confirming, Notepad asks whether to save instead of vanishing, and DriveSweep reports that it did not close all the way. Click **Cancel** in Notepad and check your text is still there.
    - **Expect:** no **Close App** button for Windows processes such as `svchost.exe` or `explorer.exe`.

@@ -17,7 +17,13 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 - The Likely Bloat check gives the same result for Windows paths on every platform (the unit tests failed outside Windows).
 
 ### Changed
-- README, privacy policy, contributing guide and the real PC test checklist now cover Bloat & Large Files and System & RAM, including what Boost RAM really does.
+- **Boost RAM is replaced by "What's using my memory".** Forcing memory out of apps and clearing Windows' cache freed memory only for a moment, then made apps slower while they loaded it back. **System & RAM** now shows instead:
+  - how memory splits into In use, Cached and Free, and how much apps have reserved against the limit;
+  - a plain verdict (fine, busy or running low) with advice;
+  - the apps using the most memory, measured like Task Manager's Memory column so memory shared between a program's processes is no longer counted several times.
+
+  It updates every 10 seconds while open. The Boost RAM buttons are gone from System & RAM and Quick Clean.
+- README, privacy policy, contributing guide and the real PC test checklist now cover Bloat & Large Files and System & RAM.
 
 ## [0.8.4] - 2026-12-04
 
