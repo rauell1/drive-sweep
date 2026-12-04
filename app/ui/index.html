@@ -24,7 +24,7 @@
           </svg>
         </div>
         <div class="brand-meta">
-          <div class="brand-name">DriveSweep <span id="app-version" class="ver-chip">v0.8.1</span></div>
+          <div class="brand-name">DriveSweep <span id="app-version" class="ver-chip">v0.8.2</span></div>
           <div class="brand-tag" data-i18n="app_subtitle">Storage Analyzer</div>
         </div>
         <button data-l-attr="title,aria-label" id="btn-theme-toggle" class="theme-toggle-btn" title="Switch Light / Dark theme" aria-label="Toggle Light or Dark Mode">
@@ -53,6 +53,31 @@
             </svg>
           </span>
           <span class="nav-label" data-i18n="nav_large">Large Files &amp; Folders</span>
+        </button>
+
+        <button class="nav-item" data-tab="bloat">
+          <span class="nav-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 6h18"/>
+              <path d="M8 6V4h8v2"/>
+              <path d="M19 6l-1 14H6L5 6"/>
+              <line x1="10" y1="11" x2="10" y2="17"/>
+              <line x1="14" y1="11" x2="14" y2="17"/>
+            </svg>
+          </span>
+          <span class="nav-label" data-i18n="nav_bloat">All-Drives Bloat</span>
+          <span id="nav-bloat-badge" class="nav-badge hidden">0 B</span>
+        </button>
+
+        <button class="nav-item" data-tab="memory">
+          <span class="nav-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="6" width="16" height="12" rx="2"/>
+              <path d="M8 6V3M12 6V3M16 6V3M8 21v-3M12 21v-3M16 21v-3"/>
+            </svg>
+          </span>
+          <span class="nav-label" data-i18n="nav_memory">RAM &amp; Startup</span>
+          <span id="nav-ram-badge" class="nav-badge hidden">0%</span>
         </button>
 
         <button class="nav-item" data-tab="explorer">
@@ -259,6 +284,12 @@
                 <option data-l value="500">Size &ge; 500 MB</option>
                 <option data-l value="1024">Size &ge; 1 GB</option>
               </select>
+              <select id="large-bloat-filter" class="select">
+                <option data-l value="">All Types</option>
+                <option data-l value="bloat">Likely Bloat</option>
+                <option data-l value="media">Personal / Media</option>
+              </select>
+              <button data-l id="btn-large-select-bloat" class="btn btn-soft btn-sm" type="button">Select Likely Bloat</button>
             </div>
             <div data-l-init id="large-meta" class="muted small-text">Select to review before cleaning</div>
           </div>
@@ -559,6 +590,111 @@
         <!-- TAB 3: Windows Space & System Tools -->
         <section id="tab-windows" class="tab-panel">
           <div id="windows-content"></div>
+        </section>
+
+        <!-- TAB 4: All-Drives Bloat Hunter -->
+        <section id="tab-bloat" class="tab-panel">
+          <div class="browser-bar">
+            <div class="browser-filters wrap">
+              <button data-l id="btn-bloat-scan" class="btn btn-primary btn-sm" type="button">Scan All Drives</button>
+              <button data-l id="btn-bloat-cancel" class="btn btn-danger btn-sm hidden" type="button">Cancel</button>
+              <select id="bloat-category-filter" class="select">
+                <option data-l value="">All Bloat Types</option>
+                <option data-l value="installers">Installers &amp; ISOs</option>
+                <option data-l value="temp_logs">Temp &amp; Leftovers</option>
+                <option data-l value="dev_caches">Dev &amp; Build Cache</option>
+                <option data-l value="duplicates">Cross-Drive Duplicates</option>
+              </select>
+              <button data-l id="btn-bloat-select-safe" class="btn btn-soft btn-sm hidden" type="button">Select Safe Bloat</button>
+            </div>
+            <div data-l-init id="bloat-meta" class="muted small-text">Scan all drives for leftover installers, temp files, stale dev caches, and cross-drive duplicates.</div>
+          </div>
+
+          <div id="bloat-progress" class="progress-card hidden">
+            <div class="progress-top">
+              <strong data-l-init id="bloat-status-label">Scanning all drives for bloat...</strong>
+              <span id="bloat-stats-text" class="muted">0%</span>
+            </div>
+            <div class="progress-track"><div id="bloat-progress-fill" class="progress-fill" style="width: 10%"></div></div>
+          </div>
+
+          <div id="bloat-summary" class="ram-kpi-row hidden"></div>
+
+          <div class="table-card">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="col-check" data-i18n="th_clean">Clean</th>
+                  <th data-i18n="th_item">Item &amp; Relative Size</th>
+                  <th class="col-risk" data-i18n="th_space">Space</th>
+                  <th class="col-risk" data-i18n="th_safety">Safety</th>
+                  <th class="col-date" data-i18n="th_modified">Modified</th>
+                  <th class="col-size" data-i18n="th_size">Size</th>
+                  <th class="col-actions" data-i18n="th_actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="bloat-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- TAB 5: RAM & Startup Optimizer -->
+        <section id="tab-memory" class="tab-panel">
+          <div class="ram-hero-card">
+            <div class="ram-hero-top">
+              <div>
+                <div data-l class="ram-kicker">Physical Memory (RAM)</div>
+                <div class="ram-big-stat">
+                  <span id="ram-used-text">--</span>
+                  <span class="muted small-text" id="ram-total-text">of --</span>
+                </div>
+                <div id="ram-sub-text" class="muted small-text">Loading memory status...</div>
+              </div>
+              <div class="ram-hero-actions">
+                <button data-l id="btn-ram-refresh" class="btn btn-soft btn-sm" type="button">Refresh</button>
+                <button data-l id="btn-ram-trim" class="btn btn-cta" type="button">Boost RAM Now</button>
+              </div>
+            </div>
+            <div class="ram-bar-track"><div id="ram-bar-fill" class="ram-bar-fill" style="width: 0%"></div></div>
+            <div id="ram-result-banner" class="ram-result-banner hidden"></div>
+          </div>
+
+          <div class="ram-grid">
+            <div class="table-card">
+              <div class="card-subhead">
+                <strong data-l>Top Memory-Using Apps</strong>
+                <span data-l class="muted small-text">Grouped by app so you can spot heavy background processes</span>
+              </div>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th data-l>Application</th>
+                    <th class="col-count" data-l>Procs</th>
+                    <th class="col-size" data-l>RAM</th>
+                    <th class="col-actions" data-i18n="th_actions">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="ram-apps-tbody"></tbody>
+              </table>
+            </div>
+
+            <div class="table-card">
+              <div class="card-subhead">
+                <strong data-l>Startup Programs</strong>
+                <span data-l class="muted small-text">Disable unused auto-start apps to free RAM on boot</span>
+              </div>
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th data-l>Program</th>
+                    <th class="col-risk" data-l>Status</th>
+                    <th class="col-actions" data-i18n="th_actions">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="startup-tbody"></tbody>
+              </table>
+            </div>
+          </div>
         </section>
       </main>
 

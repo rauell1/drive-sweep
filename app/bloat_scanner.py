@@ -1,0 +1,487 @@
+"""All-Drives Bloat Hunter: finds leftover installers, temp/dump/log files, stale dev caches, and cross-drive duplicates."""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
+
+import psutil
+
+from app.duplicates import _full_sha256, _partial_digest
+from app.safety import classify_path_risk, format_bytes, is_os_protected_path, to_os_path
+from app.storage import get_exclusions, is_path_excluded
+
+_INSTALLER_EXTS = {".exe", ".msi", ".msix", ".msixbundle", ".msp", ".iso", ".cab"}
+_TEMP_LOG_EXTS = {".tmp", ".temp", ".dmp", ".mdmp", ".hdmp", ".bak", ".old", ".crdownload", ".part", ".opdownload"}
+_EXACT_JUNK_NAMES = {"thumbs.db", ".ds_store", "desktop.ini"}
+_DEV_CACHE_DIRS = {
+    "node_modules",
+    ".venv",
+    "venv",
+    "target",
+    "__pycache__",
+    ".gradle",
+    ".next",
+    ".nuxt",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+}
+
+_SKIP_DIR_NAMES = {
+    "$recycle.bin",
+    "system volume information",
+    "recovery",
+    "perflogs",
+    "windows",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    ".git",
+    "winsxs",
+}
+
+_INSTALLED_PATH_MARKERS = (
+    "\\program files\\",
+    "\\program files (x86)\\",
+    "\\appdata\\local\\programs\\",
+    "\\appdata\\local\\microsoft\\windowsapps\\",
+    "\\scoop\\apps\\",
+    "\\chocolatey\\lib\\",
+    "\\windows\\",
+)
+
+_MEDIA_DOC_EXTS = {
+    ".mkv", ".mp4", ".avi", ".mov", ".wmv", ".webm", ".mp3", ".flac", ".wav", ".aac",
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".raw", ".cr2", ".nef",
+    ".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".psd", ".ai",
+}
+
+
+def classify_large_item_bloat(path: str, is_dir: bool = False) -> dict:
+    """Classify a Large Files & Folders item as likely bloat, personal media/docs, or other."""
+    name = os.path.basename(path).lower()
+    ext = os.path.splitext(name)[1]
+    low = path.lower()
+
+    if is_dir:
+        if name in _DEV_CACHE_DIRS or name in {"cache", "caches", "gpucache", "code cache", "temp", "tmp"}:
+            return {"bloat_tag": "bloat", "bloat_label": "Likely Bloat"}
+        return {"bloat_tag": "other", "bloat_label": "Folder"}
+
+    if ext in _TEMP_LOG_EXTS or name in _EXACT_JUNK_NAMES or name.startswith("~$"):
+        return {"bloat_tag": "bloat", "bloat_label": "Likely Bloat"}
+    if ext in _INSTALLER_EXTS and not any(m in low for m in _INSTALLED_PATH_MARKERS):
+        return {"bloat_tag": "bloat", "bloat_label": "Likely Bloat"}
+    if ext in _MEDIA_DOC_EXTS:
+        return {"bloat_tag": "media", "bloat_label": "Personal / Media"}
+    return {"bloat_tag": "other", "bloat_label": "Review"}
+
+
+def _get_fixed_drive_roots() -> list[Path]:
+    roots: list[Path] = []
+    seen: set[str] = set()
+    for part in psutil.disk_partitions(all=False):
+        opts = (part.opts or "").lower()
+        if "cdrom" in opts:
+            continue
+        mp = part.mountpoint
+        if not mp:
+            continue
+        norm = os.path.normcase(os.path.abspath(mp))
+        if norm in seen:
+            continue
+        seen.add(norm)
+        roots.append(Path(mp))
+    return roots
+
+
+def _measure_dir(os_path: str, cancel_event: threading.Event | None = None) -> tuple[int, int]:
+    total_bytes = 0
+    file_count = 0
+    stack = [os_path]
+    while stack:
+        if cancel_event is not None and cancel_event.is_set():
+            break
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        st = entry.stat(follow_symlinks=False)
+                        attrs = getattr(st, "st_file_attributes", 0)
+                        if os.name == "nt" and (attrs & 0x400400):
+                            continue
+                        if entry.is_file(follow_symlinks=False):
+                            total_bytes += st.st_size
+                            file_count += 1
+                        elif entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total_bytes, file_count
+
+
+def _format_age(mtime: float, now: float) -> tuple[int, str]:
+    age_days = max(0, int((now - mtime) // 86400))
+    try:
+        modified_date = datetime.fromtimestamp(mtime).strftime("%Y-%m-%d")
+    except Exception:
+        modified_date = ""
+    return age_days, modified_date
+
+
+class AllDrivesBloatScanner:
+    """Background scanner that discovers bloat and cross-drive duplicates across all local drives."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cancel_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._status: dict = {
+            "state": "idle",
+            "stage": "",
+            "progress_pct": 0,
+            "items": [],
+            "summary": {},
+            "error": None,
+        }
+
+    def get_status(self) -> dict:
+        with self._lock:
+            return dict(self._status)
+
+    def cancel_scan(self) -> dict:
+        self._cancel_event.set()
+        with self._lock:
+            if self._status.get("state") == "scanning":
+                self._status["stage"] = "Cancelling..."
+            return dict(self._status)
+
+    def start_scan(
+        self,
+        *,
+        include_duplicates: bool = True,
+        min_installer_mb: float = 1.0,
+        min_dev_mb: float = 1.0,
+        min_dup_mb: float = 1.0,
+        drive_roots: list[Path] | None = None,
+        exclusions: list[str] | None = None,
+    ) -> dict:
+        with self._lock:
+            if self._status.get("state") == "scanning":
+                return dict(self._status)
+            self._cancel_event.clear()
+            self._status = {
+                "state": "scanning",
+                "stage": "Starting all-drives bloat scan...",
+                "progress_pct": 5,
+                "items": [],
+                "summary": {},
+                "error": None,
+            }
+
+        def _worker() -> None:
+            try:
+                res = scan_all_drives_bloat(
+                    include_duplicates=include_duplicates,
+                    min_installer_bytes=int(max(0.1, float(min_installer_mb)) * 1024 * 1024),
+                    min_dev_bytes=int(max(0.1, float(min_dev_mb)) * 1024 * 1024),
+                    min_dup_bytes=int(max(0.1, float(min_dup_mb)) * 1024 * 1024),
+                    drive_roots=drive_roots,
+                    exclusions=exclusions,
+                    cancel_event=self._cancel_event,
+                    progress_cb=self._update_progress,
+                )
+                with self._lock:
+                    if res.get("cancelled"):
+                        self._status = {
+                            "state": "cancelled",
+                            "stage": "Scan cancelled.",
+                            "progress_pct": 0,
+                            "items": [],
+                            "summary": {},
+                            "error": None,
+                        }
+                    else:
+                        self._status = {
+                            "state": "done",
+                            "stage": "Complete",
+                            "progress_pct": 100,
+                            "items": res["items"],
+                            "summary": res["summary"],
+                            "error": None,
+                        }
+            except Exception as exc:
+                with self._lock:
+                    self._status = {
+                        "state": "error",
+                        "stage": "Error",
+                        "progress_pct": 0,
+                        "items": [],
+                        "summary": {},
+                        "error": str(exc),
+                    }
+
+        self._thread = threading.Thread(target=_worker, daemon=True)
+        self._thread.start()
+        return self.get_status()
+
+    def _update_progress(self, stage: str, pct: int) -> None:
+        with self._lock:
+            if self._status.get("state") == "scanning":
+                self._status["stage"] = stage
+                self._status["progress_pct"] = max(0, min(99, int(pct)))
+
+
+def scan_all_drives_bloat(
+    *,
+    include_duplicates: bool = True,
+    min_installer_bytes: int = 1024 * 1024,
+    min_dev_bytes: int = 1024 * 1024,
+    min_dup_bytes: int = 1024 * 1024,
+    drive_roots: list[Path] | None = None,
+    exclusions: list[str] | None = None,
+    cancel_event: threading.Event | None = None,
+    progress_cb=None,
+    max_items: int = 400,
+) -> dict:
+    """Scan all fixed drives for leftover bloat files, stale dev caches, and cross-drive duplicates."""
+    ex_list = exclusions if exclusions is not None else get_exclusions()
+    roots = list(drive_roots) if drive_roots is not None else _get_fixed_drive_roots()
+    now = time.time()
+
+    items: list[dict] = []
+    dup_candidates: dict[int, list[tuple[str, str, float]]] = defaultdict(list)
+    scanned_files = 0
+    total_roots = max(1, len(roots))
+
+    for r_idx, root in enumerate(roots):
+        if cancel_event is not None and cancel_event.is_set():
+            return {"cancelled": True, "items": [], "summary": {}}
+        root_str = str(root)
+        drive_label = f"Drive {root_str.rstrip(chr(92) + '/')}" if len(root_str) <= 4 else os.path.basename(root_str) or root_str
+        if progress_cb:
+            base_pct = int((r_idx / total_roots) * 65) + 5
+            progress_cb(f"Scanning {drive_label} for bloat...", base_pct)
+
+        stack = [(to_os_path(root_str), 0)]
+        while stack:
+            if cancel_event is not None and cancel_event.is_set():
+                return {"cancelled": True, "items": [], "summary": {}}
+            cur, depth = stack.pop()
+            if depth > 14:
+                continue
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_symlink():
+                                continue
+                            name = entry.name
+                            low_name = name.lower()
+                            if entry.is_dir(follow_symlinks=False):
+                                if low_name in _SKIP_DIR_NAMES or (depth <= 1 and low_name == "appdata"):
+                                    if low_name != "appdata":
+                                        continue
+                                raw_dir = entry.path[4:] if entry.path.startswith("\\\\?\\") else entry.path
+                                if is_os_protected_path(raw_dir) or is_path_excluded(raw_dir, ex_list):
+                                    continue
+                                if low_name in _DEV_CACHE_DIRS:
+                                    d_bytes, d_files = _measure_dir(entry.path, cancel_event=cancel_event)
+                                    if d_bytes >= min_dev_bytes:
+                                        st = entry.stat(follow_symlinks=False)
+                                        age_days, mod_date = _format_age(st.st_mtime, now)
+                                        risk_level, risk_reason = classify_path_risk(raw_dir)
+                                        items.append(
+                                            {
+                                                "path": raw_dir,
+                                                "name": name,
+                                                "drive": drive_label,
+                                                "category": "dev_caches",
+                                                "category_label": "Dev & Build Cache",
+                                                "is_dir": True,
+                                                "file_count": d_files,
+                                                "size_bytes": d_bytes,
+                                                "size_human": format_bytes(d_bytes),
+                                                "age_days": age_days,
+                                                "modified_date": mod_date,
+                                                "risk_level": risk_level,
+                                                "risk_reason": risk_reason,
+                                                "reason": f"Stale build/package cache ({d_files:,} files)",
+                                                "excluded": False,
+                                                "default_checked": risk_level == "safe" and age_days >= 14,
+                                            }
+                                        )
+                                    continue
+                                stack.append((entry.path, depth + 1))
+                                continue
+
+                            if not entry.is_file(follow_symlinks=False):
+                                continue
+                            st = entry.stat(follow_symlinks=False)
+                            attrs = getattr(st, "st_file_attributes", 0)
+                            if os.name == "nt" and (attrs & 0x400400):
+                                continue
+                            fsize = int(st.st_size)
+                            scanned_files += 1
+                            raw_file = entry.path[4:] if entry.path.startswith("\\\\?\\") else entry.path
+                            if is_os_protected_path(raw_file) or is_path_excluded(raw_file, ex_list):
+                                continue
+
+                            ext = os.path.splitext(low_name)[1]
+                            low_path = raw_file.lower()
+                            age_days, mod_date = _format_age(st.st_mtime, now)
+
+                            if include_duplicates and fsize >= min_dup_bytes:
+                                dup_candidates[fsize].append((raw_file, name, st.st_mtime))
+
+                            # 1. Temp, dumps, partial downloads, lock files
+                            if ext in _TEMP_LOG_EXTS or low_name in _EXACT_JUNK_NAMES or low_name.startswith("~$"):
+                                if fsize > 0:
+                                    risk_level, risk_reason = classify_path_risk(raw_file)
+                                    items.append(
+                                        {
+                                            "path": raw_file,
+                                            "name": name,
+                                            "drive": drive_label,
+                                            "category": "temp_logs",
+                                            "category_label": "Temp & Leftovers",
+                                            "is_dir": False,
+                                            "file_count": 1,
+                                            "size_bytes": fsize,
+                                            "size_human": format_bytes(fsize),
+                                            "age_days": age_days,
+                                            "modified_date": mod_date,
+                                            "risk_level": risk_level,
+                                            "risk_reason": risk_reason,
+                                            "reason": "Temporary, dump, or partial download file",
+                                            "excluded": False,
+                                            "default_checked": risk_level == "safe",
+                                        }
+                                    )
+                                continue
+
+                            # 2. Leftover installers / disk images outside installed app folders
+                            if ext in _INSTALLER_EXTS and fsize >= min_installer_bytes:
+                                if not any(marker in low_path for marker in _INSTALLED_PATH_MARKERS):
+                                    risk_level, risk_reason = classify_path_risk(raw_file)
+                                    items.append(
+                                        {
+                                            "path": raw_file,
+                                            "name": name,
+                                            "drive": drive_label,
+                                            "category": "installers",
+                                            "category_label": "Installers & ISOs",
+                                            "is_dir": False,
+                                            "file_count": 1,
+                                            "size_bytes": fsize,
+                                            "size_human": format_bytes(fsize),
+                                            "age_days": age_days,
+                                            "modified_date": mod_date,
+                                            "risk_level": risk_level,
+                                            "risk_reason": risk_reason,
+                                            "reason": "Standalone installer or disk image",
+                                            "excluded": False,
+                                            "default_checked": False,
+                                        }
+                                    )
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+
+    # 3. Cross-drive exact duplicates
+    if include_duplicates:
+        if progress_cb:
+            progress_cb("Checking cross-drive duplicates...", 75)
+        size_groups = [(sz, flist) for sz, flist in dup_candidates.items() if len(flist) >= 2]
+        partial_buckets: dict[tuple[int, str], list[tuple[str, str, float]]] = defaultdict(list)
+        for sz, flist in size_groups:
+            if cancel_event is not None and cancel_event.is_set():
+                return {"cancelled": True, "items": [], "summary": {}}
+            for raw_file, name, fmtime in flist:
+                p_hash = _partial_digest(to_os_path(raw_file), sz)
+                if p_hash:
+                    partial_buckets[(sz, p_hash)].append((raw_file, name, fmtime))
+
+        if progress_cb:
+            progress_cb("Verifying duplicate hashes...", 88)
+        full_buckets: dict[tuple[int, str], list[tuple[str, str, float]]] = defaultdict(list)
+        for (sz, _), flist in partial_buckets.items():
+            if len(flist) < 2:
+                continue
+            for raw_file, name, fmtime in flist:
+                if cancel_event is not None and cancel_event.is_set():
+                    return {"cancelled": True, "items": [], "summary": {}}
+                f_hash = _full_sha256(to_os_path(raw_file), cancel_event=cancel_event)
+                if f_hash:
+                    full_buckets[(sz, f_hash)].append((raw_file, name, fmtime))
+
+        seen_bloat_paths = {os.path.normcase(x["path"]) for x in items}
+        for (sz, _), flist in full_buckets.items():
+            if len(flist) < 2:
+                continue
+            # Keep the newest or shortest-path copy protected; flag the rest as duplicate bloat
+            ordered = sorted(flist, key=lambda x: (-x[2], len(x[0])))
+            keep_path = ordered[0][0]
+            for dup_path, dup_name, dup_mtime in ordered[1:]:
+                if os.path.normcase(dup_path) in seen_bloat_paths:
+                    continue
+                seen_bloat_paths.add(os.path.normcase(dup_path))
+                age_days, mod_date = _format_age(dup_mtime, now)
+                risk_level, risk_reason = classify_path_risk(dup_path)
+                drive_lbl = f"Drive {dup_path[:2]}" if len(dup_path) >= 2 and dup_path[1] == ":" else "Local"
+                items.append(
+                    {
+                        "path": dup_path,
+                        "name": dup_name,
+                        "drive": drive_lbl,
+                        "category": "duplicates",
+                        "category_label": "Cross-Drive Duplicate",
+                        "is_dir": False,
+                        "file_count": 1,
+                        "size_bytes": sz,
+                        "size_human": format_bytes(sz),
+                        "age_days": age_days,
+                        "modified_date": mod_date,
+                        "risk_level": risk_level,
+                        "risk_reason": risk_reason,
+                        "reason": f"Exact duplicate of {keep_path}",
+                        "keep_path": keep_path,
+                        "excluded": False,
+                        "default_checked": False,
+                    }
+                )
+
+    items.sort(key=lambda x: x["size_bytes"], reverse=True)
+    items = items[:max_items]
+
+    by_cat: dict[str, dict] = defaultdict(lambda: {"count": 0, "bytes": 0})
+    total_bytes = 0
+    for it in items:
+        cat = it["category"]
+        by_cat[cat]["count"] += 1
+        by_cat[cat]["bytes"] += it["size_bytes"]
+        total_bytes += it["size_bytes"]
+
+    summary = {
+        "total_items": len(items),
+        "total_bytes": total_bytes,
+        "total_human": format_bytes(total_bytes),
+        "drives_scanned": len(roots),
+        "files_inspected": scanned_files,
+        "categories": {
+            k: {"count": v["count"], "bytes": v["bytes"], "human": format_bytes(v["bytes"])}
+            for k, v in by_cat.items()
+        },
+    }
+    return {"cancelled": False, "items": items, "summary": summary}

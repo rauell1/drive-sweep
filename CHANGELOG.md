@@ -6,6 +6,13 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-04
+
+### Added
+- **All-Drives Bloat** tab: scans every local fixed drive for leftover installers and disk images, temporary/dump/partial-download files, stale dev & build caches (`node_modules`, `.venv`, `target`, `__pycache__`, etc.), and cross-drive exact duplicates while protecting one copy.
+- **Likely Bloat vs. Personal / Media** classification in **Large Files & Folders** with a type filter and 1-click **Select Likely Bloat** button.
+- **RAM & Startup Optimizer** tab: live physical RAM and pagefile telemetry, 1-click **Boost RAM Now** (safe working-set trim + elevated Standby List purge), grouped top memory-using apps with safe **Close App**, and a Windows **Startup Programs** enable/disable manager.
+
 ## [0.8.1] - 2026-11-20
 
 ### Added
@@ -125,7 +132,8 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 ## 0.2.0 to 0.2.8 - 2026-11-15
 - First public release with Administrator mode and CI (0.2.0), then local only privacy guarantees, a SHA-256 verified updater, wider cache detection and interface polish.
 
-[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/rauell1/drive-sweep/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/rauell1/drive-sweep/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/rauell1/drive-sweep/compare/v0.7.6...v0.8.0
 [0.7.6]: https://github.com/rauell1/drive-sweep/compare/v0.7.5...v0.7.6

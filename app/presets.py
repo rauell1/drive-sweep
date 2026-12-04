@@ -1302,6 +1302,8 @@ def scan_large_spaces(
                 seen_file_paths.add(pnorm)
                 item["excluded"] = is_path_excluded(item["path"], ex_list)
                 item["default_checked"] = False
+                from app.bloat_scanner import classify_large_item_bloat
+                item.update(classify_large_item_bloat(item["path"], is_dir=False))
                 all_files.append(item)
             for item in dlist:
                 pnorm = os.path.normcase(item["path"])
@@ -1310,6 +1312,8 @@ def scan_large_spaces(
                 seen_folder_paths.add(pnorm)
                 item["excluded"] = is_path_excluded(item["path"], ex_list)
                 item["default_checked"] = False
+                from app.bloat_scanner import classify_large_item_bloat
+                item.update(classify_large_item_bloat(item["path"], is_dir=True))
                 all_folders.append(item)
 
     all_files.sort(key=lambda x: x["size_bytes"], reverse=True)
