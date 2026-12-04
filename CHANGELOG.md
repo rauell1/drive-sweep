@@ -6,6 +6,15 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 
 ## [Unreleased]
 
+## [0.8.7] - 2026-12-04
+
+### Accessibility
+- **Everything works from the keyboard.** Chart segments, file rows, folder group headers and the version badge can now be reached with Tab and opened with Enter or Space, and every focused item shows a visible outline. Group headers tell screen readers whether they are open or closed.
+- **Dialogs behave properly.** Screen readers announce them by title, Tab stays inside the open dialog, the page behind cannot be reached until it closes, and focus returns to the button that opened it.
+- **Every field and switch has a name.** Drop-down lists, on and off switches and selection boxes are now read out by screen readers in your chosen language, and the two sidebar sections have separate names.
+- **Easier to read.** Coloured text (sizes, badges, warnings) and grey hint text meet the WCAG 2.1 AA contrast level in both the dark and light themes.
+- **Works at high display scaling.** At 200% scaling or in a narrow window, the page header stacks its search box and buttons instead of pushing them off screen.
+
 ## [0.8.6] - 2026-12-04
 
 ### Changed
@@ -174,7 +183,8 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 ## 0.2.0 to 0.2.8 - 2026-11-15
 - First public release with Administrator mode and CI (0.2.0), then local only privacy guarantees, a SHA-256 verified updater, wider cache detection and interface polish.
 
-[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.8.6...HEAD
+[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.8.7...HEAD
+[0.8.7]: https://github.com/rauell1/drive-sweep/compare/v0.8.6...v0.8.7
 [0.8.6]: https://github.com/rauell1/drive-sweep/compare/v0.8.5...v0.8.6
 [0.8.5]: https://github.com/rauell1/drive-sweep/compare/v0.8.4...v0.8.5
 [0.8.4]: https://github.com/rauell1/drive-sweep/compare/v0.8.3...v0.8.4

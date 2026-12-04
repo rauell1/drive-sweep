@@ -17,7 +17,7 @@ const ICON_MOON = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" s
 const state = {
   theme: "dark",
   language: "en",
-  version: "0.8.6",
+  version: "0.8.7",
   activeTab: "smart",
   dataDir: "",
   installKind: "source",
@@ -884,13 +884,13 @@ async function openUpdatesPrivacyModal(runCheckNow = false) {
 
   const renderBody = (statusHtml) => `
     <div class="settings-section">
-      <h4>${LH("Language & Privacy")}</h4>
+      <h3>${LH("Language & Privacy")}</h3>
       <div class="settings-row">
         <div>
           <div style="font-weight:600;font-size:13px;">${LH("Interface Language")}</div>
           <div class="muted small-text">${LH("Changes menus and headings offline without restart.")}</div>
         </div>
-        <select id="sel-ui-language" class="select">${langOptions}</select>
+        <select id="sel-ui-language" class="select" aria-label="${LH("Interface language")}">${langOptions}</select>
       </div>
       <div class="settings-row" style="margin-top:10px;">
         <div style="flex:1;min-width:0;">
@@ -902,16 +902,16 @@ async function openUpdatesPrivacyModal(runCheckNow = false) {
     </div>
 
     <div class="settings-section">
-      <h4>${LH("Optional Schedule: Low-Disk Reminder and Cleanup (Windows Task Scheduler)")}</h4>
+      <h3>${LH("Optional Schedule: Low-Disk Reminder and Cleanup (Windows Task Scheduler)")}</h3>
       <div class="settings-row">
         <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;">
           <input id="chk-reminder-enabled" type="checkbox" ${remStatus.enabled ? "checked" : ""} />
           <span>${LH("Notify me when a drive drops below")}</span>
         </label>
         <div style="display:flex;align-items:center;gap:6px;">
-          <input id="inp-reminder-pct" type="number" min="5" max="50" class="input input-sm" style="width:68px;" value="${Number(remStatus.threshold_pct || 15)}" />
+          <input id="inp-reminder-pct" type="number" min="5" max="50" class="input input-sm" aria-label="${LH("Warn below this % of free space")}" style="width:68px;" value="${Number(remStatus.threshold_pct || 15)}" />
           <span class="small-text muted">${LH("% free")}</span>
-          <select id="sel-reminder-freq" class="select">
+          <select id="sel-reminder-freq" class="select" aria-label="${LH("How often to check")}">
             <option value="daily" ${remStatus.frequency === "daily" ? "selected" : ""}>${LH("Daily")}</option>
             <option value="weekly" ${remStatus.frequency === "weekly" ? "selected" : ""}>${LH("Weekly")}</option>
             <option value="monthly" ${remStatus.frequency === "monthly" ? "selected" : ""}>${LH("Monthly")}</option>
@@ -939,13 +939,13 @@ async function openUpdatesPrivacyModal(runCheckNow = false) {
         <div class="muted small-text">${escapeHtml(tr("upd_check_desc"))}</div>
       </div>
       <label class="toggle-switch">
-        <input id="chk-auto-updates" type="checkbox" ${state.autoCheckUpdates ? "checked" : ""} />
+        <input id="chk-auto-updates" type="checkbox" aria-label="${escapeHtml(tr("upd_check_label"))}" ${state.autoCheckUpdates ? "checked" : ""} />
         <span class="toggle-slider"></span>
       </label>
     </label>
 
     <div class="settings-section">
-      <h4>${LH("Diagnostics & Crash Log")}</h4>
+      <h3>${LH("Diagnostics & Crash Log")}</h3>
       <div class="settings-row">
         <div class="muted small-text">${LH("Version {version}", { version: "v" + escapeHtml(state.version) })} | ${escapeHtml(state.osName)} | ${state.isAdmin ? LH("Administrator") : LH("Standard Mode")}</div>
         <div style="display:flex;gap:6px;">
@@ -1360,7 +1360,7 @@ function buildWindowsToolsHtml(data, isPageView = true) {
       <div class="${isPageView ? "tool-card" : "settings-section"}">
         <div class="tool-card-header">
           <div>
-            <h4 class="tool-card-title">${LH("Windows Recycle Bin")}</h4>
+            <h2 class="tool-card-title">${LH("Windows Recycle Bin")}</h2>
             <p class="tool-card-desc">${LH("Inspect or permanently clear trashed files across all attached drives.")}</p>
           </div>
           <div style="display:flex;gap:8px;flex-shrink:0;">
@@ -1379,7 +1379,7 @@ function buildWindowsToolsHtml(data, isPageView = true) {
       <div class="${isPageView ? "tool-card" : "settings-section"}">
         <div class="tool-card-header">
           <div>
-            <h4 class="tool-card-title">${LH("Old Installers & Archives in Downloads")}</h4>
+            <h2 class="tool-card-title">${LH("Old Installers & Archives in Downloads")}</h2>
             <p class="tool-card-desc">${LH("Untouched installers older than {days} days ({size} found).", { days: ageDays, size: escapeHtml(oldInst.total_human || "0 B") })}</p>
           </div>
           ${oldInst.count > 0 ? `<button id="btn-sys-queue-all-inst" class="btn btn-primary btn-xs">${LH("Queue All ({count})", { count: oldInst.count })}</button>` : ""}
@@ -1390,7 +1390,7 @@ function buildWindowsToolsHtml(data, isPageView = true) {
       <div class="${isPageView ? "tool-card" : "settings-section"}">
         <div class="tool-card-header">
           <div>
-            <h4 class="tool-card-title">${LH("Windows Update Store (WinSxS / DISM)")}</h4>
+            <h2 class="tool-card-title">${LH("Windows Update Store (WinSxS / DISM)")}</h2>
             <p class="tool-card-desc">${LH("Analyze or safely remove superseded Windows Update component backups.")}</p>
           </div>
           <div style="display:flex;gap:8px;flex-shrink:0;">
@@ -1411,7 +1411,7 @@ function buildWindowsToolsHtml(data, isPageView = true) {
       <div class="${isPageView ? "tool-card" : "settings-section"}">
         <div class="tool-card-header">
           <div>
-            <h4 class="tool-card-title">${LH("Hibernation & WSL2 / Docker Virtual Disks")}</h4>
+            <h2 class="tool-card-title">${LH("Hibernation & WSL2 / Docker Virtual Disks")}</h2>
             <p class="tool-card-desc">${LH("Virtual disks grow over time and do not shrink automatically when containers are removed.")}</p>
           </div>
         </div>
@@ -1922,6 +1922,8 @@ function renderSmartGroups() {
 
     const header = document.createElement("div");
     header.className = "group-header";
+    // Acts as an expand/collapse button for keyboard and screen reader users too.
+    header.setAttribute("aria-expanded", state.collapsedGroups.has(groupName) ? "false" : "true");
     header.innerHTML = `
       <div class="group-title-wrap">
         ${ICON_CHEVRON}
@@ -1941,6 +1943,7 @@ function renderSmartGroups() {
         state.collapsedGroups.add(groupName);
       }
       card.classList.toggle("collapsed");
+      header.setAttribute("aria-expanded", card.classList.contains("collapsed") ? "false" : "true");
       updateCollapseToggleBtn();
     });
 
@@ -1957,7 +1960,7 @@ function renderSmartGroups() {
       row.innerHTML = `
         <div class="row-size-bg" style="width:${pct}%;"></div>
         <label class="toggle-switch" title="${LH("Toggle clean or keep")}">
-          <input type="checkbox" ${checked ? "checked" : ""} ${excluded ? "disabled" : ""} />
+          <input type="checkbox" aria-label="${LH("Clean {name}", { name: L(item.label) })}" ${checked ? "checked" : ""} ${excluded ? "disabled" : ""} />
           <span class="toggle-slider"></span>
         </label>
         <div class="preset-main">
@@ -2951,19 +2954,42 @@ function setModalFooterButtons(footerButtons) {
   }
 }
 
+// While a dialog is open the rest of the app is inert: keyboard focus and screen readers stay in
+// the dialog, and focus goes back to where it was when the dialog closes.
+function setDialogOpen(open) {
+  const frame = document.querySelector(".app-frame");
+  if (frame) {
+    if (open) frame.setAttribute("inert", "");
+    else frame.removeAttribute("inert");
+  }
+}
+
 function showModal(title, bodyHtml, footerButtons) {
   state.modalToken += 1;
   state.onModalDismiss = null;
+  const backdrop = document.getElementById("modal-backdrop");
+  const wasHidden = backdrop.classList.contains("hidden");
+  if (wasHidden && document.activeElement && document.activeElement !== document.body) {
+    state.modalReturnFocus = document.activeElement;
+  }
   document.getElementById("modal-title").textContent = title;
-  document.getElementById("modal-body").innerHTML = bodyHtml;
+  const body = document.getElementById("modal-body");
+  body.innerHTML = bodyHtml;
   setModalFooterButtons(footerButtons);
-  document.getElementById("modal-backdrop").classList.remove("hidden");
+  backdrop.classList.remove("hidden");
+  setDialogOpen(true);
+  // Start at the content so it is read first; Tab then reaches its buttons.
+  if (typeof body.focus === "function") body.focus({ preventScroll: true });
   return state.modalToken;
 }
 
 function closeModal() {
   state.modalToken += 1;
   document.getElementById("modal-backdrop").classList.add("hidden");
+  setDialogOpen(false);
+  const back = state.modalReturnFocus;
+  state.modalReturnFocus = null;
+  if (back && back.isConnected && typeof back.focus === "function") back.focus({ preventScroll: true });
   // Lets promise based dialogs settle when closed with the X button or Escape.
   const hook = state.onModalDismiss;
   state.onModalDismiss = null;
@@ -3864,7 +3890,73 @@ function renderMemoryView() {
 
 /* ==================== BOOTSTRAP & EVENT LISTENERS ==================== */
 
+// Items that act as buttons but are not <button> elements: chart bars and legend rows, file age
+// rows, group headers, clickable table rows and the version chip. They become focusable, are
+// announced as buttons and react to Enter and Space like a click.
+const KEYBOARD_CLICK_SELECTORS = [
+  ".group-header",
+  ".breakdown-seg[data-cat]",
+  ".donut-list-row.is-clickable",
+  ".bar-row.is-clickable",
+  "tr.clickable-row",
+  "#app-version",
+].join(",");
+
+function makeKeyboardOperable(root) {
+  if (!root || typeof root.querySelectorAll !== "function") return;
+  const found = Array.from(root.querySelectorAll(KEYBOARD_CLICK_SELECTORS));
+  if (typeof root.matches === "function" && root.matches(KEYBOARD_CLICK_SELECTORS)) found.push(root);
+  for (const el of found) {
+    if (el.hasAttribute("data-kbd-click")) continue;
+    el.setAttribute("data-kbd-click", "");
+    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
+    if (el.tagName !== "TR" && !el.hasAttribute("role")) el.setAttribute("role", "button");
+    if (!el.hasAttribute("aria-label") && el.getAttribute("title") && !el.textContent.trim()) {
+      el.setAttribute("aria-label", el.getAttribute("title"));
+    }
+  }
+}
+
+function startKeyboardSupport() {
+  // Keep Tab inside an open dialog: from the last control it wraps to the first, and back.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    const backdrop = document.getElementById("modal-backdrop");
+    if (!backdrop || backdrop.classList.contains("hidden")) return;
+    const modal = backdrop.querySelector(".modal");
+    if (!modal) return;
+    const focusables = Array.from(
+      modal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
+    ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const inside = modal.contains(document.activeElement);
+    if (e.shiftKey && (document.activeElement === first || !inside)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    const t = e.target;
+    if ((e.key === "Enter" || e.key === " ") && t && typeof t.hasAttribute === "function" && t.hasAttribute("data-kbd-click")) {
+      e.preventDefault();
+      t.click();
+    }
+  });
+  makeKeyboardOperable(document.body);
+  if (typeof MutationObserver === "function" && document.body) {
+    new MutationObserver((records) => {
+      for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) makeKeyboardOperable(n);
+    }).observe(document.body, { childList: true, subtree: true });
+  }
+}
+
 function bindEvents() {
+  startKeyboardSupport();
   document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
@@ -4278,7 +4370,7 @@ function renderDuplicateResults() {
         </div>
         <div class="group-right">
           <span class="muted small-text">${LH("Each {size}", { size: escapeHtml(grp.size_human) })}</span>
-          <span class="group-size">${escapeHtml(grp.reclaimable_human)} extra</span>
+          <span class="group-size">${LH("{size} extra", { size: escapeHtml(grp.reclaimable_human) })}</span>
         </div>
       </div>
       <div class="group-body"></div>
@@ -4293,7 +4385,7 @@ function renderDuplicateResults() {
       row.className = "preset-row";
       row.innerHTML = `
         <label class="toggle-switch">
-          <input type="checkbox" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""} />
+          <input type="checkbox" aria-label="${LH("Select {name} for cleanup", { name: escapeHtml(copy.name || copy.path || "") })}" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""} />
           <span class="toggle-slider"></span>
         </label>
         <div class="preset-main">
