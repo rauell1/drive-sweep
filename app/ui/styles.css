@@ -1422,3 +1422,58 @@ input:focus-visible {
   border-radius: 11px;
   box-shadow: 0 1px 2px rgba(245, 158, 11, 0.08);
 }
+
+/* What's using my memory: verdict, In use / Cached / Free bar, legend and per-app share bars. */
+.ram-verdict {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  max-width: 720px;
+  padding-left: 10px;
+  border-left: 3px solid var(--good);
+}
+.ram-verdict strong { margin-right: 4px; }
+.ram-verdict.level-busy { border-left-color: var(--warn); }
+.ram-verdict.level-tight { border-left-color: var(--danger); }
+.ram-verdict.level-tight strong { color: var(--danger); }
+.ram-stack {
+  display: flex;
+  height: 14px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.ram-seg { height: 100%; transition: width 0.4s ease; }
+.ram-seg.used { background: var(--accent); }
+.ram-seg.cached { background: color-mix(in srgb, var(--accent) 35%, var(--surface-2)); }
+.ram-seg.free { background: transparent; }
+.ram-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+}
+.ram-legend-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+.ram-legend-item .legend-dot { margin-top: 4px; flex-shrink: 0; }
+.legend-dot.used { background: var(--accent); }
+.legend-dot.cached { background: color-mix(in srgb, var(--accent) 35%, var(--surface-2)); }
+.legend-dot.free { background: var(--surface-2); border: 1px solid var(--border-strong); }
+.ram-share-track {
+  height: 4px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.ram-share-fill { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+.ram-grid .data-table th.col-count,
+.ram-grid .data-table td.col-count { width: 96px; padding-right: 16px; text-align: right; }
+.ram-grid .data-table th.col-size,
+.ram-grid .data-table td.col-size { width: 120px; }

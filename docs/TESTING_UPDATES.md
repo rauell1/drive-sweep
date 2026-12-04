@@ -71,12 +71,26 @@ These use the real Windows Recycle Bin. Automated tests on GitHub's Windows mach
    - **Expect:** a "DriveSweep" notification in your chosen language about the space moved to the Recycle Bin, and a **Cleanup (Scheduled)** entry in the Cleanup Log that **Undo Last Cleanup** can reverse.
    - Untick the option and click **Save**. **Expect:** if the low-disk reminder is also off, the task disappears from Task Scheduler.
 
-## 6. Things that must not happen
+## 6. Bloat & Large Files and System & RAM (0.8.2 and later)
+
+1. **All-Drives Bloat.** Open **Bloat & Large Files > All-Drives Bloat** and let it finish on a PC with two drives if you can. **Expect:** it completes (no stall near the end), nothing is selected until you pick it, every duplicate group keeps one copy, and nothing under `Windows` or `Program Files` is listed.
+2. **Select Likely Bloat.** In **Large Files**, click **Select Likely Bloat**. **Expect:** only items tagged **Likely Bloat** are selected; photos, videos and documents are not.
+3. **What's using my memory.** Open **System & RAM** with a browser and a few apps running, and keep Task Manager's **Processes** tab open next to it.
+   - **Expect:** the In use figure is close to Task Manager's **Performance > Memory > In use**, and each app's figure is close to the **Memory** column of its group in Task Manager (within about 10%).
+   - **Expect:** the numbers update about every 10 seconds. Open a large app and watch it appear near the top.
+   - **Expect:** no Boost RAM button anywhere, including the Quick Clean toolbar.
+4. **Close App.** Open Notepad, type a few characters without saving, then click **Close App** next to it in **System & RAM**.
+   - **Expect:** a confirmation first. After confirming, Notepad asks whether to save instead of vanishing, and DriveSweep reports that it did not close all the way. Click **Cancel** in Notepad and check your text is still there.
+   - **Expect:** no **Close App** button for Windows processes such as `svchost.exe` or `explorer.exe`.
+5. **Startup Programs.** Turn one entry off, then check Task Manager's **Startup apps** tab. **Expect:** it shows as Disabled there too. Turn it back on in DriveSweep and check Task Manager shows Enabled again.
+
+## 7. Things that must not happen
 
 - No update starts without you clicking **Download & Update vX.Y.Z**.
 - With **Check GitHub Releases on startup** turned off (the default), starting DriveSweep makes no request to GitHub.
 - An update never offers an older version or a file from anywhere other than this repository's GitHub releases.
 - The Recycle Bin is never emptied without the confirmation, and a scheduled run never cleans anything while **Also clean Safe items automatically** is off.
+- No app is closed without the confirmation, and no app is ever force-killed.
 
 ## After testing
 

@@ -17,7 +17,7 @@ const ICON_MOON = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" s
 const state = {
   theme: "dark",
   language: "en",
-  version: "0.8.4",
+  version: "0.8.5",
   activeTab: "smart",
   dataDir: "",
   installKind: "source",
@@ -403,6 +403,10 @@ async function copyCommandText(cmd, btnEl) {
 
 function switchTab(tabName) {
   state.activeTab = tabName;
+  if (tabName !== "windows" && memoryRefreshTimer) {
+    clearInterval(memoryRefreshTimer);
+    memoryRefreshTimer = null;
+  }
   document.querySelectorAll(".nav-item[data-tab]").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === tabName);
   });
@@ -438,10 +442,11 @@ function switchTab(tabName) {
       renderLargeSpacesTable();
     }
   } else if (tabName === "windows") {
-    titleEl.textContent = L("System & RAM Optimizer");
-    subEl.textContent = L("Free unused RAM, manage startup programs, and reclaim Windows system storage.");
+    titleEl.textContent = L("System & RAM");
+    subEl.textContent = L("See what is using your memory, choose which apps start with Windows, and reclaim Windows system storage.");
     windowsToolbarEl?.classList.remove("hidden");
     loadMemoryView();
+    startMemoryAutoRefresh();
     if (state.windowsData === null) {
       loadWindowsToolsView(false);
     } else {
@@ -3659,6 +3664,23 @@ function selectSafeBloatItems() {
   );
 }
 
+// While System & RAM is open, refresh the memory figures every few seconds (not the startup
+// list, which only changes when you change it). Stops as soon as another tab is shown.
+let memoryRefreshTimer = null;
+
+function startMemoryAutoRefresh() {
+  if (memoryRefreshTimer) clearInterval(memoryRefreshTimer);
+  memoryRefreshTimer = setInterval(async () => {
+    if (state.activeTab !== "windows" || document.hidden) return;
+    try {
+      state.memoryData = await api().get_memory_status();
+      renderMemoryView();
+    } catch (_err) {
+      /* the next tick tries again */
+    }
+  }, 10000);
+}
+
 async function loadMemoryView() {
   const [mem, startup] = await Promise.all([api().get_memory_status(), api().get_startup_items()]);
   state.memoryData = mem;
@@ -3669,25 +3691,56 @@ async function loadMemoryView() {
 function renderMemoryView() {
   const mem = state.memoryData;
   if (!mem) return;
+  const total = Math.max(1, Number(mem.total_bytes || 0));
+  const pct = (b) => Math.max(0, Math.min(100, (Number(b || 0) * 100) / total));
   const usedEl = document.getElementById("ram-used-text");
   const totalEl = document.getElementById("ram-total-text");
   const subEl = document.getElementById("ram-sub-text");
-  const barEl = document.getElementById("ram-bar-fill");
   const navBadge = document.getElementById("nav-ram-badge");
 
-  if (usedEl) usedEl.textContent = `${mem.used_human} (${mem.used_pct}%)`;
+  if (usedEl) usedEl.textContent = L("{used} in use", { used: mem.used_human });
   if (totalEl) totalEl.textContent = L("of {total}", { total: mem.total_human });
+
+  const verdict = mem.verdict || {};
+  const verdictEl = document.getElementById("ram-verdict");
+  if (verdictEl) verdictEl.className = `ram-verdict level-${verdict.level || "ok"}`;
+  const vTitle = document.getElementById("ram-verdict-title");
+  const vAdvice = document.getElementById("ram-verdict-advice");
+  if (vTitle) vTitle.textContent = verdict.title ? L(verdict.title) : L("Memory is fine");
+  if (vAdvice) vAdvice.textContent = verdict.advice ? ` ${L(verdict.advice)}` : "";
+
+  const segs = document.querySelectorAll("#ram-stack .ram-seg");
+  const widths = [pct(mem.used_bytes), pct(mem.cached_bytes), pct(mem.free_bytes)];
+  segs.forEach((seg, i) => {
+    seg.style.width = `${widths[i] || 0}%`;
+  });
+  const legend = document.getElementById("ram-legend");
+  if (legend) {
+    // Labels are translated here (L) so the translation test sees each phrase.
+    const item = (cls, label, value, hint) =>
+      `<div class="ram-legend-item"><span class="legend-dot ${cls}"></span><div><strong>${escapeHtml(label)}: ${escapeHtml(value)}</strong><div class="muted small-text">${escapeHtml(hint)}</div></div></div>`;
+    const hasCache = Number(mem.cached_bytes || 0) > 0;
+    legend.innerHTML = [
+      item("used", L("In use"), mem.used_human, L("Held by apps and Windows right now.")),
+      ...(hasCache
+        ? [item("cached", L("Cached"), mem.cached_human, L("Recently used files. Windows hands this back instantly when an app needs it."))]
+        : []),
+      hasCache
+        ? item("free", L("Free"), mem.free_human, L("Not used for anything yet."))
+        : item("free", L("Available"), mem.available_human, L("Ready for apps to use.")),
+    ].join("");
+  }
   if (subEl) {
-    subEl.textContent = L("Available: {avail} | Pagefile: {swap} / {swapTotal}", {
-      avail: mem.available_human,
-      swap: mem.swap_used_human,
-      swapTotal: mem.swap_total_human,
-    });
+    subEl.textContent = mem.commit_pct != null
+      ? L("Committed: {commit} of {limit} ({pct}%). This is memory apps have reserved, backed by RAM and the page file. When it gets close to 100%, Windows may close apps.", {
+          commit: mem.commit_human,
+          limit: mem.commit_limit_human,
+          pct: mem.commit_pct,
+        })
+      : L("Page file: {swap} of {swapTotal} in use", { swap: mem.swap_used_human, swapTotal: mem.swap_total_human });
   }
-  if (barEl) {
-    barEl.style.width = `${Math.min(100, Number(mem.used_pct || 0))}%`;
-    barEl.classList.toggle("warn", Number(mem.used_pct || 0) >= 80);
-  }
+  const live = document.getElementById("ram-live-note");
+  if (live) live.textContent = L("Updated {time}", { time: new Date().toLocaleTimeString() });
   if (navBadge) {
     navBadge.textContent = `${Math.round(Number(mem.used_pct || 0))}%`;
     navBadge.classList.remove("hidden");
@@ -3696,21 +3749,41 @@ function renderMemoryView() {
   const appsBody = document.getElementById("ram-apps-tbody");
   if (appsBody) {
     appsBody.innerHTML = "";
+    const topPrivate = Math.max(1, ...(mem.top_apps || []).map((a) => Number(a.private_bytes || 0)));
     for (const app of mem.top_apps || []) {
       const tr = document.createElement("tr");
+      const kindBadge = app.kind === "windows"
+        ? `<span class="badge badge-info">${LH("Windows")}</span>`
+        : app.kind === "other"
+          ? `<span class="badge badge-info">${LH("Another account")}</span>`
+          : "";
+      const share = Math.max(0, Math.min(100, Number(app.share_pct || 0)));
+      // Bars compare apps with each other: the biggest app fills the bar.
+      const barWidth = Math.max(2, Math.round((Number(app.private_bytes || 0) * 100) / topPrivate));
       tr.innerHTML = `
-        <td><strong>${escapeHtml(app.display_name || app.name)}</strong><div class="item-subpath">${escapeHtml(app.name)}</div></td>
+        <td><strong>${escapeHtml(app.display_name || app.name)}</strong> ${kindBadge}<div class="item-subpath">${escapeHtml(app.name)}</div></td>
         <td class="col-count">${Number(app.process_count || 1)}</td>
-        <td class="col-size">${escapeHtml(app.rss_human)}</td>
+        <td class="col-size" title="${LH("{share}% of your memory", { share })}">
+          <strong>${escapeHtml(app.private_human || "")}</strong>
+          <div class="ram-share-track"><span class="ram-share-fill" style="width:${barWidth}%"></span></div>
+        </td>
         <td class="col-actions">
-          ${app.can_close ? `<button class="btn btn-soft btn-xs btn-close-app">${LH("Close App")}</button>` : `<span class="muted small-text">${LH("System")}</span>`}
+          ${app.can_close ? `<button class="btn btn-soft btn-xs btn-close-app">${LH("Close App")}</button>` : ""}
         </td>
       `;
       tr.querySelector(".btn-close-app")?.addEventListener("click", async () => {
-        const res = await api().close_app_group(app.name);
+        const appName = app.display_name || app.name;
+        const ok = await confirmAction(
+          L("Close {name}?", { name: appName }),
+          `<div class="caution-box">${LH("DriveSweep asks every {name} window to close, just like clicking its X button. Save your work first: the app may ask you to save, and anything it does not close stays open.", { name: escapeHtml(appName) })}</div>`,
+          L("Close App"),
+          "btn-primary"
+        );
+        if (!ok) return;
+        const res = await api().close_app_group(app.name, true);
         showToast(
           res.ok
-            ? L("Closed {name} ({freed} freed)", { name: app.display_name || app.name, freed: res.freed_estimate_human })
+            ? L("Closed {name} ({freed} freed)", { name: appName, freed: res.freed_estimate_human })
             : (res.error || L("Could not close app")),
           res.ok ? "good" : "warn"
         );
@@ -3732,7 +3805,7 @@ function renderMemoryView() {
         tr.innerHTML = `
           <td>
             <strong>${escapeHtml(item.name)}</strong>
-            <div class="item-subpath" title="${escapeHtml(item.command)}">${escapeHtml(item.scope_label)} | ${escapeHtml(item.command)}</div>
+            <div class="item-subpath" title="${escapeHtml(item.command)}">${LH(item.scope_label || "")} | ${escapeHtml(item.command)}</div>
           </td>
           <td class="col-risk"><span class="badge ${item.enabled ? "badge-warn" : "badge-safe"}">${item.enabled ? LH("Enabled") : LH("Disabled")}</span></td>
           <td class="col-actions">
@@ -3751,28 +3824,6 @@ function renderMemoryView() {
         startupBody.appendChild(tr);
       }
     }
-  }
-}
-
-async function handleTrimRam() {
-  const btn = document.getElementById("btn-ram-trim");
-  const banner = document.getElementById("ram-result-banner");
-  if (btn) btn.disabled = true;
-  try {
-    const res = await api().trim_ram(true);
-    if (banner && res.ok) {
-      banner.classList.remove("hidden");
-      banner.textContent = L("RAM Boosted: {before} -> {after} used ({freed} freed across {count} processes)", {
-        before: res.before_used_human,
-        after: res.after_used_human,
-        freed: res.freed_human,
-        count: res.trimmed_count || 0,
-      });
-    }
-    showToast(L("Freed {freed} of RAM", { freed: res.freed_human || "0 B" }), "good");
-    await loadMemoryView();
-  } finally {
-    if (btn) btn.disabled = false;
   }
 }
 
@@ -3848,7 +3899,6 @@ function bindEvents() {
     );
   });
 
-  document.getElementById("btn-smart-boost-ram")?.addEventListener("click", handleTrimRam);
   document.getElementById("btn-smart-scan").addEventListener("click", loadSmartScan);
   document.getElementById("btn-hero-restore-rb")?.addEventListener("click", async () => {
     await api().open_recycle_bin();
@@ -3868,7 +3918,6 @@ function bindEvents() {
   document.getElementById("bloat-category-filter")?.addEventListener("change", renderBloatView);
   document.getElementById("btn-bloat-select-safe")?.addEventListener("click", selectSafeBloatItems);
   document.getElementById("btn-ram-refresh")?.addEventListener("click", loadMemoryView);
-  document.getElementById("btn-ram-trim")?.addEventListener("click", handleTrimRam);
   document.getElementById("btn-large-mode-bloat")?.addEventListener("click", () => setLargeSubMode("bloat"));
   document.getElementById("btn-large-mode-files")?.addEventListener("click", () => setLargeSubMode("files"));
   document.getElementById("btn-large-mode-folders")?.addEventListener("click", () => setLargeSubMode("folders"));

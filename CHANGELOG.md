@@ -6,6 +6,25 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-04
+
+### Security
+- **Close App** now asks first, then asks the app to close the way its X button does, so it can offer to save your work. Before, one click ended the app immediately and unsaved work was lost. DriveSweep never force-kills an app, only closes apps running under your own account (never Windows services or other accounts), and tells you when an app did not close all the way. The app's engine also refuses to close anything without that confirmation.
+- Startup Programs rejects malformed entries instead of treating them as system-wide entries.
+
+### Fixed
+- Messages from the new bloat and RAM tools, and a few update status messages, are now translated into Spanish, French, German and Portuguese.
+- The Likely Bloat check gives the same result for Windows paths on every platform (the unit tests failed outside Windows).
+
+### Changed
+- **Boost RAM is replaced by "What's using my memory".** Forcing memory out of apps and clearing Windows' cache freed memory only for a moment, then made apps slower while they loaded it back. **System & RAM** now shows instead:
+  - how memory splits into In use, Cached and Free, and how much apps have reserved against the limit;
+  - a plain verdict (fine, busy or running low) with advice;
+  - the apps using the most memory, measured like Task Manager's Memory column so memory shared between a program's processes is no longer counted several times.
+
+  It updates every 10 seconds while open. The Boost RAM buttons are gone from System & RAM and Quick Clean.
+- README, privacy policy, contributing guide and the real PC test checklist now cover Bloat & Large Files and System & RAM.
+
 ## [0.8.4] - 2026-12-04
 
 ### Fixed
@@ -148,7 +167,8 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 ## 0.2.0 to 0.2.8 - 2026-11-15
 - First public release with Administrator mode and CI (0.2.0), then local only privacy guarantees, a SHA-256 verified updater, wider cache detection and interface polish.
 
-[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.8.4...HEAD
+[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.8.5...HEAD
+[0.8.5]: https://github.com/rauell1/drive-sweep/compare/v0.8.4...v0.8.5
 [0.8.4]: https://github.com/rauell1/drive-sweep/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/rauell1/drive-sweep/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/rauell1/drive-sweep/compare/v0.8.1...v0.8.2

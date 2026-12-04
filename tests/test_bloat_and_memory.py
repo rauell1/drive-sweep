@@ -6,7 +6,7 @@ from pathlib import Path
 
 from app.api import DriveSweepAPI
 from app.bloat_scanner import classify_large_item_bloat, scan_all_drives_bloat
-from app.memory_tools import close_app_group, get_memory_status, get_startup_items, trim_ram
+from app.memory_tools import close_app_group, get_memory_status, get_startup_items
 
 
 def test_classify_large_item_bloat():
@@ -75,10 +75,13 @@ def test_memory_status_trim_and_safety_guards():
     csrss_res = close_app_group("csrss.exe")
     assert csrss_res["ok"] is False
 
-    # Safe trim without standby purge works cleanly
-    trim_res = trim_ram(purge_standby=False)
-    assert trim_res["ok"] is True
-    assert "freed_human" in trim_res
+    # Memory is reported, not "boosted": there is no trimming API any more.
+    import app.memory_tools as mt
+
+    assert not hasattr(mt, "trim_ram") and not hasattr(DriveSweepAPI, "trim_ram")
+    assert status["verdict"]["level"] in {"ok", "busy", "tight"}
+    assert status["used_bytes"] + status["available_bytes"] == status["total_bytes"]
+    assert status["cached_bytes"] + status["free_bytes"] == status["available_bytes"]
 
     startup = get_startup_items()
     assert isinstance(startup, list)
@@ -89,3 +92,143 @@ def test_api_exposes_bloat_and_memory_methods():
     assert api.get_bloat_status()["state"] == "idle"
     assert api.get_memory_status()["total_bytes"] > 0
     assert isinstance(api.get_startup_items(), list)
+
+
+def test_close_app_needs_confirmation_and_never_touches_other_accounts(monkeypatch):
+    import app.memory_tools as mt
+
+    res = close_app_group("chrome.exe")
+    assert res["ok"] is False and "confirmation" in res["error"].lower()
+    # Protected names are refused before anything else.
+    assert "protected" in close_app_group("explorer.exe", confirmed=True)["error"].lower()
+    # Processes owned by another account (or SYSTEM) are never targeted.
+    monkeypatch.setattr(mt.os, "name", "nt")
+
+    class FakeProc:
+        def __init__(self, pid, name, user):
+            self.pid, self.info, self._user = pid, {"pid": pid, "name": name, "memory_info": None}, user
+
+        def username(self):
+            return self._user
+
+    monkeypatch.setattr(mt.psutil, "process_iter", lambda attrs=None: [FakeProc(9001, "Service.exe", "NT AUTHORITY\\SYSTEM")])
+    monkeypatch.setattr(mt, "_current_username", lambda: "pc\\alex")
+    posted = []
+    monkeypatch.setattr(mt, "_post_close_to_windows", lambda pids: posted.append(pids) or 0)
+    res = mt.close_app_group("service.exe", confirmed=True)
+    assert res["ok"] is False and "another account" in res["error"] and posted == []
+
+
+def test_startup_item_id_scope_is_validated():
+    from app.memory_tools import set_startup_item_enabled
+
+    res = set_startup_item_enabled("hkxx:Something", False)
+    assert res["ok"] is False
+
+
+def test_close_app_asks_a_real_window_to_close(tmp_path):
+    """Windows only: Notepad closes when asked, without being force-killed."""
+    import shutil
+    import subprocess
+    import sys
+    import time
+
+    import pytest
+
+    if sys.platform != "win32":
+        pytest.skip("needs Windows")
+    notepad = shutil.which("notepad.exe")
+    if not notepad:
+        pytest.skip("Notepad is not available")
+    proc = subprocess.Popen([notepad])
+    try:
+        deadline = time.time() + 15
+        res = None
+        while time.time() < deadline:
+            time.sleep(1.0)
+            res = close_app_group("notepad.exe", confirmed=True, wait_seconds=5)
+            if res.get("windows_asked"):
+                break
+        if not res or not res.get("windows_asked"):
+            pytest.skip("Notepad opened no visible window in this session")
+        assert res["ok"] is True, res
+        assert proc.wait(timeout=10) is not None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+def test_memory_verdict_follows_available_memory_and_commit():
+    from app.memory_tools import _memory_verdict
+
+    assert _memory_verdict(40, 50)["level"] == "ok"
+    assert _memory_verdict(10, 50)["level"] == "busy"
+    assert _memory_verdict(40, 90)["level"] == "busy"  # page file nearly full counts too
+    assert _memory_verdict(3, 50)["level"] == "tight"
+    assert _memory_verdict(40, 97)["level"] == "tight"
+    assert _memory_verdict(40, None)["level"] == "ok"
+
+
+def test_apps_are_grouped_and_counted_by_private_memory(monkeypatch):
+    """A program with many processes appears once, sized by private memory (shared memory is
+    not counted once per process), and only this user's apps can be closed."""
+    import app.memory_tools as mt
+
+    class Mem:
+        def __init__(self, rss):
+            self.rss = rss
+
+    class Full:
+        def __init__(self, uss):
+            self.uss = uss
+
+    class P:
+        def __init__(self, pid, name, rss, uss, user):
+            self.pid, self.info, self._uss, self._user = pid, {"pid": pid, "name": name, "memory_info": Mem(rss)}, uss, user
+
+        def memory_full_info(self):
+            return Full(self._uss)
+
+        def username(self):
+            return self._user
+
+    procs = [P(10 + i, "chrome.exe", 300, 100, "pc\\alex") for i in range(5)]
+    procs.append(P(50, "svchost.exe", 900, 200, "NT AUTHORITY\\SYSTEM"))
+    procs.append(P(60, "OtherUser.exe", 100, 90, "pc\\sam"))
+    by_pid = {p.pid: p for p in procs}
+    monkeypatch.setattr(mt.psutil, "process_iter", lambda attrs=None: procs)
+    monkeypatch.setattr(mt.psutil, "Process", lambda pid=None: by_pid.get(pid) if pid else P(1, "drivesweep.exe", 1, 1, "pc\\alex"))
+    monkeypatch.setattr(mt, "_current_username", lambda: "pc\\alex")
+    status = mt.get_memory_status()
+    apps = {a["name"]: a for a in status["top_apps"]}
+    chrome = apps["chrome.exe"]
+    assert chrome["process_count"] == 5 and chrome["private_bytes"] == 500 and chrome["working_set_bytes"] == 1500
+    assert chrome["display_name"] == "Google Chrome" and chrome["kind"] == "mine" and chrome["can_close"]
+    assert apps["svchost.exe"]["kind"] == "windows" and not apps["svchost.exe"]["can_close"]
+    assert apps["OtherUser.exe"]["kind"] == "other" and not apps["OtherUser.exe"]["can_close"]
+    assert [a["name"] for a in status["top_apps"]][0] == "chrome.exe"  # ranked by private memory
+
+
+def test_memory_status_on_real_windows_is_complete_and_fast():
+    """Windows only: commit figures come from GetPerformanceInfo, totals add up, private memory
+    is measured, and one refresh is quick enough to repeat every few seconds."""
+    import sys
+    import time
+
+    import pytest
+
+    if sys.platform != "win32":
+        pytest.skip("needs Windows")
+    get_memory_status()  # warm up
+    start = time.perf_counter()
+    status = get_memory_status()
+    elapsed = time.perf_counter() - start
+    assert elapsed < 3.0, f"memory refresh took {elapsed:.2f}s"
+    assert status["commit_pct"] is not None and 0 < status["commit_pct"] <= 100
+    assert status["commit_limit_bytes"] >= status["total_bytes"] // 2
+    assert status["used_bytes"] + status["available_bytes"] == status["total_bytes"]
+    assert status["cached_bytes"] + status["free_bytes"] == status["available_bytes"]
+    assert status["top_apps"] and any(a["exact"] for a in status["top_apps"])
+    # Private memory never exceeds the working set it is part of.
+    for app in status["top_apps"]:
+        assert app["private_bytes"] <= app["working_set_bytes"] * 1.05 + 1024 * 1024, app
