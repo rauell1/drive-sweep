@@ -41,6 +41,15 @@ DriveSweep deletes files, closes apps and changes startup settings, sometimes wi
 - Apps are asked to close (like clicking X), never force-killed, and only apps running under the user's own account; never Windows system processes, services or other accounts.
 - Startup changes are reversible (the StartupApproved on or off setting), never deletions of Run entries.
 
+### Accessibility
+
+DriveSweep aims to meet WCAG 2.1 AA, and `tests/test_accessibility.py` checks the basics:
+- Every field, drop-down and switch has a visible label or an `aria-label` (translated with `data-l-attr` or `L()`).
+- Anything clickable is a `<button>` or link. If it has to be another element (a chart segment, a table row), add its selector to `KEYBOARD_CLICK_SELECTORS` in `app/ui/app.js` so it can be reached with Tab and used with Enter or Space.
+- Dialogs open through `showModal` and close through `closeModal`, which handle focus.
+- Coloured text uses the `--good-text`, `--warn-text`, `--danger-text` and `--accent-text` colours, which are readable in both themes; the plain colours are for fills and borders.
+- Check new views at 200% display scaling or in a narrow window.
+
 ### Translations
 
 Text shown in the app lives in `app/ui/i18n.js` (English, Spanish, French, German, Portuguese):
