@@ -6,6 +6,13 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-04
+
+### Changed
+- Merged **All-Drives Bloat** and **Large Files & Folders** into a single **Bloat & Large Files** workspace with `All-Drives Bloat`, `Large Files`, and `Large Folders` views.
+- Merged **RAM & Startup** and **Windows Tools** into a single **System & RAM** workspace, and added a 1-click **Boost RAM** button to the **Quick Clean** toolbar.
+- All-Drives Bloat now automatically starts in the background whenever any scan runs (Quick Clean, Large Files, or Drive Scanner) so cross-drive bloat results and sidebar counts stay up to date.
+
 ## [0.8.2] - 2026-12-04
 
 ### Added
@@ -132,7 +139,8 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 ## 0.2.0 to 0.2.8 - 2026-11-15
 - First public release with Administrator mode and CI (0.2.0), then local only privacy guarantees, a SHA-256 verified updater, wider cache detection and interface polish.
 
-[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.8.3...HEAD
+[0.8.3]: https://github.com/rauell1/drive-sweep/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/rauell1/drive-sweep/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/rauell1/drive-sweep/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/rauell1/drive-sweep/compare/v0.7.6...v0.8.0
