@@ -17,7 +17,7 @@ const ICON_MOON = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" s
 const state = {
   theme: "dark",
   language: "en",
-  version: "0.8.4",
+  version: "0.8.5",
   activeTab: "smart",
   dataDir: "",
   installKind: "source",
@@ -3707,10 +3707,18 @@ function renderMemoryView() {
         </td>
       `;
       tr.querySelector(".btn-close-app")?.addEventListener("click", async () => {
-        const res = await api().close_app_group(app.name);
+        const appName = app.display_name || app.name;
+        const ok = await confirmAction(
+          L("Close {name}?", { name: appName }),
+          `<div class="caution-box">${LH("DriveSweep asks every {name} window to close, just like clicking its X button. Save your work first: the app may ask you to save, and anything it does not close stays open.", { name: escapeHtml(appName) })}</div>`,
+          L("Close App"),
+          "btn-primary"
+        );
+        if (!ok) return;
+        const res = await api().close_app_group(app.name, true);
         showToast(
           res.ok
-            ? L("Closed {name} ({freed} freed)", { name: app.display_name || app.name, freed: res.freed_estimate_human })
+            ? L("Closed {name} ({freed} freed)", { name: appName, freed: res.freed_estimate_human })
             : (res.error || L("Could not close app")),
           res.ok ? "good" : "warn"
         );

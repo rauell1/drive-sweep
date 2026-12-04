@@ -1,6 +1,6 @@
 # DriveSweep Privacy Policy
 
-_Last updated: 16 November 2026_
+_Last updated: 4 December 2026_
 
 DriveSweep is a free, open source Windows app maintained by Roy Otieno ("we"). This policy explains what data the app handles and where it goes.
 
@@ -23,6 +23,14 @@ DriveSweep stores the following in `%LOCALAPPDATA%\DriveSweep` (or the equivalen
 You can delete this data at any time: **Settings & Updates > Clear Logs**, **Cleanup Log > Clear History**, or by deleting the folder. When you uninstall DriveSweep, the uninstaller offers to delete it for you.
 
 Exported scan reports (CSV or JSON) are saved only where you choose.
+
+## Information read on your PC
+
+To show what uses space and memory, DriveSweep reads information on your PC while it runs. None of it is stored beyond the files listed above, and none of it leaves your PC:
+
+* **Files and folders** you scan, to measure their size and age.
+* **Running apps** (names and memory use) for **System & RAM**, and to warn when an app whose cache you selected is open.
+* **Startup programs** (the Windows Run entries and Task Manager's on or off setting) for **Startup Programs**. DriveSweep changes these only when you switch one on or off.
 
 When you run DriveSweep as Administrator, verified update installers and temporary helper scripts are kept briefly in `%ProgramData%\DriveSweep`, a folder only Administrators can change. The uninstaller removes it.
 

@@ -89,3 +89,67 @@ def test_api_exposes_bloat_and_memory_methods():
     assert api.get_bloat_status()["state"] == "idle"
     assert api.get_memory_status()["total_bytes"] > 0
     assert isinstance(api.get_startup_items(), list)
+
+
+def test_close_app_needs_confirmation_and_never_touches_other_accounts(monkeypatch):
+    import app.memory_tools as mt
+
+    res = close_app_group("chrome.exe")
+    assert res["ok"] is False and "confirmation" in res["error"].lower()
+    # Protected names are refused before anything else.
+    assert "protected" in close_app_group("explorer.exe", confirmed=True)["error"].lower()
+    # Processes owned by another account (or SYSTEM) are never targeted.
+    monkeypatch.setattr(mt.os, "name", "nt")
+
+    class FakeProc:
+        def __init__(self, pid, name, user):
+            self.pid, self.info, self._user = pid, {"pid": pid, "name": name, "memory_info": None}, user
+
+        def username(self):
+            return self._user
+
+    monkeypatch.setattr(mt.psutil, "process_iter", lambda attrs=None: [FakeProc(9001, "Service.exe", "NT AUTHORITY\\SYSTEM")])
+    monkeypatch.setattr(mt, "_current_username", lambda: "pc\\alex")
+    posted = []
+    monkeypatch.setattr(mt, "_post_close_to_windows", lambda pids: posted.append(pids) or 0)
+    res = mt.close_app_group("service.exe", confirmed=True)
+    assert res["ok"] is False and "another account" in res["error"] and posted == []
+
+
+def test_startup_item_id_scope_is_validated():
+    from app.memory_tools import set_startup_item_enabled
+
+    res = set_startup_item_enabled("hkxx:Something", False)
+    assert res["ok"] is False
+
+
+def test_close_app_asks_a_real_window_to_close(tmp_path):
+    """Windows only: Notepad closes when asked, without being force-killed."""
+    import shutil
+    import subprocess
+    import sys
+    import time
+
+    import pytest
+
+    if sys.platform != "win32":
+        pytest.skip("needs Windows")
+    notepad = shutil.which("notepad.exe")
+    if not notepad:
+        pytest.skip("Notepad is not available")
+    proc = subprocess.Popen([notepad])
+    try:
+        deadline = time.time() + 15
+        res = None
+        while time.time() < deadline:
+            time.sleep(1.0)
+            res = close_app_group("notepad.exe", confirmed=True, wait_seconds=5)
+            if res.get("windows_asked"):
+                break
+        if not res or not res.get("windows_asked"):
+            pytest.skip("Notepad opened no visible window in this session")
+        assert res["ok"] is True, res
+        assert proc.wait(timeout=10) is not None
+    finally:
+        if proc.poll() is None:
+            proc.kill()

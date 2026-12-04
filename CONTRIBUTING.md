@@ -32,15 +32,21 @@ python -m venv .venv
 
 ### Safety rules for cleanup code
 
-DriveSweep deletes files, sometimes with Administrator rights. Changes to `app/safety.py`, `app/presets.py`, `app/updater.py` or `app/system_tools.py` must keep these guarantees, and should come with tests:
+DriveSweep deletes files, closes apps and changes startup settings, sometimes with Administrator rights. Changes to `app/safety.py`, `app/presets.py`, `app/updater.py`, `app/system_tools.py`, `app/bloat_scanner.py`, `app/memory_tools.py` or `app/recycle_restore.py` must keep these guarantees, and should come with tests:
 - Never delete protected Windows paths, other user accounts, or anything on the Always Keep list.
 - Never follow folder links (junctions, symbolic links, mount points) while deleting.
 - Never put a file path or other untrusted text inside a command line; pass it as a separate argument or an environment variable.
 - Personal folders are never selected automatically.
+- Anything that permanently removes data or closes an app asks first, and the Python side refuses without that confirmation (see `empty_recycle_bin` and `close_app_group`).
+- Apps are asked to close (like clicking X), never force-killed, and only apps running under the user's own account; never Windows system processes, services or other accounts.
+- Startup changes are reversible (the StartupApproved on or off setting), never deletions of Run entries.
 
 ### Translations
 
-Text shown in the app lives in `app/ui/i18n.js` (English, Spanish, French, German, Portuguese). When you add text, add a key for every language; `tests/test_i18n_new_strings.py` shows how the new keys are checked. Improvements to existing translations are very welcome.
+Text shown in the app lives in `app/ui/i18n.js` (English, Spanish, French, German, Portuguese):
+- **Interface text** in `app/ui/app.js` goes through `L("...")` (or `LH` for HTML). Add the English phrase and its translations to `PHRASES`. Static text in `index.html` uses `data-l`, or `data-i18n` keys.
+- **Messages from Python** (errors, statuses, explanations) are listed automatically by `scripts/server_messages.py`. Add their translations to `PHRASES` too; messages with a variable part, such as `"Folder does not exist: {target_path}"`, also go in `SERVER_TEMPLATES` (run the script to see the exact text).
+- `tests/test_i18n_phrases.py` fails if any of these is missing a translation, so CI tells you what to add. Improvements to existing translations are very welcome.
 
 ## Releases
 

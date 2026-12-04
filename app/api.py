@@ -1059,8 +1059,9 @@ class DriveSweepAPI:
     def trim_ram(self, purge_standby: bool = True) -> dict:
         return trim_ram(purge_standby=bool(purge_standby))
 
-    def close_app_group(self, process_name: str) -> dict:
-        return close_app_group(process_name)
+    def close_app_group(self, process_name: str, confirmed: bool = False) -> dict:
+        # The interface confirms first; apps are asked to close, never force-killed.
+        return close_app_group(process_name, confirmed=confirmed is True)
 
     def get_startup_items(self) -> list[dict]:
         return get_startup_items()

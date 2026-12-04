@@ -114,8 +114,19 @@ def get_memory_status() -> dict:
             continue
 
     top_apps = []
+    username = _current_username()
     for key, g in sorted(groups.items(), key=lambda kv: kv[1]["rss_bytes"], reverse=True)[:25]:
-        can_close = key not in _CRITICAL_CLOSE_SKIP and my_pid not in g["pids"]
+        # Offer Close only for apps running under this user's own account, never services or SYSTEM.
+        owned = False
+        if key not in _CRITICAL_CLOSE_SKIP and my_pid not in g["pids"]:
+            for pid in g["pids"][:5]:
+                try:
+                    if _owned_by(psutil.Process(pid), username):
+                        owned = True
+                        break
+                except (psutil.Error, OSError):
+                    continue
+        can_close = owned
         top_apps.append(
             {
                 "name": g["name"],
@@ -264,49 +275,115 @@ def trim_ram(purge_standby: bool = True) -> dict:
     }
 
 
-def close_app_group(process_name: str) -> dict:
-    """Gracefully terminate all processes matching process_name (excluding protected OS apps)."""
+def _current_username() -> str:
+    try:
+        return str(psutil.Process().username() or "").lower()
+    except (psutil.Error, OSError):
+        return ""
+
+
+def _owned_by(proc: psutil.Process, username: str) -> bool:
+    """True when the process runs under this user's account (not SYSTEM, a service or someone else)."""
+    if not username:
+        return False
+    try:
+        return str(proc.username() or "").lower() == username
+    except (psutil.Error, OSError):
+        return False
+
+
+def _post_close_to_windows(pids: set[int]) -> int:
+    """Send WM_CLOSE to the top-level windows of these processes, like clicking their X button.
+
+    The app decides what happens next: it can ask to save, minimize to the tray, or exit.
+    Returns how many windows were asked to close.
+    """
+    if os.name != "nt" or not pids:
+        return 0
+    user32 = ctypes.windll.user32
+    wm_close = 0x0010
+    asked = 0
+    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _callback(hwnd, _lparam):
+        nonlocal asked
+        pid = wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value in pids and user32.IsWindowVisible(hwnd):
+            if user32.PostMessageW(hwnd, wm_close, 0, 0):
+                asked += 1
+        return True
+
+    user32.EnumWindows(enum_proc(_callback), 0)
+    return asked
+
+
+def close_app_group(process_name: str, confirmed: bool = False, wait_seconds: float = 6.0) -> dict:
+    """Ask every window of an app to close, as if the user clicked its X button.
+
+    Only the current user's own processes are touched, never SYSTEM, services or other accounts,
+    and nothing is force-killed: an app can ask to save, and anything that stays open is reported.
+    The interface must confirm first (confirmed=True).
+    """
     target = (process_name or "").strip().lower()
     if not target:
         return {"ok": False, "error": "No process name specified."}
     if target in _CRITICAL_CLOSE_SKIP:
         return {"ok": False, "error": f"{process_name} is a protected system process and cannot be closed."}
+    if confirmed is not True:
+        return {"ok": False, "error": "Closing an app needs your confirmation first."}
+    if os.name != "nt":
+        return {"ok": False, "error": "Closing apps is only available on Windows."}
 
     my_pid = os.getpid()
-    closed = 0
-    reclaimed_est = 0
+    username = _current_username()
+    rss_by_pid: dict[int, int] = {}
     targets: list[psutil.Process] = []
+    skipped_other_owner = 0
     for proc in psutil.process_iter(["pid", "name", "memory_info"]):
         try:
             pid = int(proc.info.get("pid") or 0)
             name = str(proc.info.get("name") or "").lower()
             if pid == my_pid or name != target:
                 continue
+            if not _owned_by(proc, username):
+                skipped_other_owner += 1
+                continue
             mem = proc.info.get("memory_info")
-            if mem is not None:
-                reclaimed_est += int(getattr(mem, "rss", 0) or 0)
+            rss_by_pid[pid] = int(getattr(mem, "rss", 0) or 0) if mem is not None else 0
             targets.append(proc)
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue
 
-    for proc in targets:
-        try:
-            proc.terminate()
-            closed += 1
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
+    if not targets:
+        error = (
+            f"{process_name} runs under another account or as a Windows service, so DriveSweep leaves it alone."
+            if skipped_other_owner
+            else f"{process_name} is not running."
+        )
+        return {"ok": False, "process_name": process_name, "closed_count": 0, "still_open_count": 0, "error": error}
 
-    if targets:
-        psutil.wait_procs(targets, timeout=2.0)
-
-    return {
-        "ok": closed > 0,
+    asked = _post_close_to_windows({p.pid for p in targets})
+    gone, alive = psutil.wait_procs(targets, timeout=max(0.0, float(wait_seconds)))
+    freed_est = sum(rss_by_pid.get(p.pid, 0) for p in gone)
+    still_open = len(alive)
+    result = {
+        "ok": not alive,
         "process_name": process_name,
-        "closed_count": closed,
-        "freed_estimate_bytes": reclaimed_est,
-        "freed_estimate_human": format_bytes(reclaimed_est),
-        "error": None if closed > 0 else f"Could not close {process_name} (requires Administrator or already closed).",
+        "windows_asked": asked,
+        "closed_count": len(gone),
+        "still_open_count": still_open,
+        "freed_estimate_bytes": freed_est,
+        "freed_estimate_human": format_bytes(freed_est),
+        "error": None,
     }
+    if alive:
+        result["error"] = (
+            f"{process_name} did not close all the way. It may be asking you to save, running in the tray, "
+            "or have no window to close. Close it yourself if you want it gone."
+        )
+    return result
+
 
 
 _RUN_LOCATIONS = [
@@ -377,6 +454,8 @@ def set_startup_item_enabled(item_id: str, enabled: bool) -> dict:
     if ":" not in (item_id or ""):
         return {"ok": False, "error": "Invalid startup item ID."}
     scope, name = item_id.split(":", 1)
+    if scope not in ("hkcu", "hklm") or not name:
+        return {"ok": False, "error": "Invalid startup item ID."}
     hive = winreg.HKEY_CURRENT_USER if scope == "hkcu" else winreg.HKEY_LOCAL_MACHINE
     approved_subkey = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
     # Standard 12-byte Windows StartupApproved binary blob

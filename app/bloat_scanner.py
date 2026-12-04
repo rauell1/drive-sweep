@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import os
+import re
 import threading
 import time
 from collections import defaultdict
@@ -67,7 +68,8 @@ _MEDIA_DOC_EXTS = {
 
 def classify_large_item_bloat(path: str, is_dir: bool = False) -> dict:
     """Classify a Large Files & Folders item as likely bloat, personal media/docs, or other."""
-    name = os.path.basename(path).lower()
+    # Split on both separators so Windows paths classify the same on every platform.
+    name = re.split(r"[\\/]", str(path).rstrip("\\/"))[-1].lower()
     ext = os.path.splitext(name)[1]
     low = path.lower()
 
