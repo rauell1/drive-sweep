@@ -17,7 +17,7 @@ const ICON_MOON = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" s
 const state = {
   theme: "dark",
   language: "en",
-  version: "0.8.1",
+  version: "0.8.2",
   activeTab: "smart",
   dataDir: "",
   installKind: "source",
@@ -47,6 +47,10 @@ const state = {
   scanTimer: null,
   dupTimer: null,
   dupResult: null,
+  bloatTimer: null,
+  bloatData: null,
+  memoryData: null,
+  startupItems: [],
   isCleaning: false,
   isUpdating: false,
   isCheckingUpdates: false,
@@ -444,6 +448,14 @@ function switchTab(tabName) {
     } else {
       renderWindowsToolsView();
     }
+  } else if (tabName === "bloat") {
+    titleEl.textContent = L("All-Drives Bloat");
+    subEl.textContent = L("Find leftover installers, temp files, stale dev caches, and cross-drive duplicates across every drive.");
+    renderBloatView();
+  } else if (tabName === "memory") {
+    titleEl.textContent = L("RAM & Startup Optimizer");
+    subEl.textContent = L("Free unused RAM, spot heavy background apps, and manage Windows startup programs.");
+    loadMemoryView();
   } else {
     titleEl.textContent = window.DriveSweepI18n ? window.DriveSweepI18n.t("explorer_title") : "Drive Scanner";
     subEl.textContent = window.DriveSweepI18n ? window.DriveSweepI18n.t("explorer_subtitle") : "Scan any drive or folder to see what takes up space, check safety levels, and find duplicates.";
@@ -2562,11 +2574,13 @@ function renderLargeSpacesTable() {
   const rawList = isFolders ? (data.folders || []) : (data.files || []);
   const spaceFilter = document.getElementById("large-space-filter")?.value || "";
   const minMb = Number(document.getElementById("large-min-mb")?.value || 0);
+  const bloatFilter = document.getElementById("large-bloat-filter")?.value || "";
   const query = (document.getElementById("large-filter")?.value || "").trim().toLowerCase();
   const minBytes = minMb * 1024 * 1024;
 
   const filtered = rawList.filter((item) => {
     if (spaceFilter && item.space !== spaceFilter) return false;
+    if (bloatFilter && (item.bloat_tag || "other") !== bloatFilter) return false;
     if (Number(item.size_bytes || 0) < minBytes) return false;
     if (query) {
       const hay = `${item.name || ""} ${item.path || ""} ${item.space || ""}`.toLowerCase();
@@ -2604,6 +2618,7 @@ function renderLargeSpacesTable() {
         <div class="item-name-line">
           ${isFolders ? ICON_FOLDER : ICON_FILE}
           <strong>${escapeHtml(item.name)}</strong>
+          ${item.bloat_tag === "bloat" ? `<span class="bloat-tag bloat">${LH("Likely Bloat")}</span>` : item.bloat_tag === "media" ? `<span class="bloat-tag media">${LH("Personal / Media")}</span>` : ""}
           ${excluded ? `<span class="badge badge-info">${LH("Always Keep")}</span>` : ""}
         </div>
         ${item.risk_reason ? `<div class="item-human-hint">${LH(item.risk_reason)}</div>` : ""}
@@ -3382,6 +3397,343 @@ async function handleRefreshDrives() {
   }
 }
 
+/* ==================== ALL-DRIVES BLOAT & RAM OPTIMIZER ==================== */
+
+function selectLargeLikelyBloat() {
+  const data = state.largeData || { files: [], folders: [] };
+  const isFolders = state.largeMode === "folders";
+  const rawList = isFolders ? (data.folders || []) : (data.files || []);
+  let added = 0;
+  for (const item of rawList) {
+    if (item.bloat_tag !== "bloat" || item.is_protected || isPathExcludedLocal(item.path)) continue;
+    setItemSelected(
+      {
+        path: item.path,
+        name: item.name,
+        size_bytes: item.size_bytes,
+        size_human: item.size_human,
+        risk_level: item.risk_level || "caution",
+        risk_reason: item.risk_reason || "",
+        contents_only: false,
+        source: "large",
+      },
+      true
+    );
+    added += 1;
+  }
+  renderLargeSpacesTable();
+  showToast(
+    added > 0
+      ? L("Selected {count} likely bloat items for review", { count: added })
+      : L("No likely bloat items found in this view"),
+    added > 0 ? "good" : "info"
+  );
+}
+
+async function startBloatScan() {
+  document.getElementById("btn-bloat-scan")?.classList.add("hidden");
+  document.getElementById("btn-bloat-cancel")?.classList.remove("hidden");
+  document.getElementById("bloat-progress")?.classList.remove("hidden");
+  await api().start_bloat_scan(true, 1.0, 1.0, 1.0);
+  if (state.bloatTimer) clearInterval(state.bloatTimer);
+  state.bloatTimer = setInterval(pollBloatScan, 500);
+}
+
+async function cancelBloatScan() {
+  await api().cancel_bloat_scan();
+  if (state.bloatTimer) {
+    clearInterval(state.bloatTimer);
+    state.bloatTimer = null;
+  }
+  document.getElementById("btn-bloat-scan")?.classList.remove("hidden");
+  document.getElementById("btn-bloat-cancel")?.classList.add("hidden");
+  document.getElementById("bloat-progress")?.classList.add("hidden");
+}
+
+async function pollBloatScan() {
+  const st = await api().get_bloat_status();
+  const label = document.getElementById("bloat-status-label");
+  const stats = document.getElementById("bloat-stats-text");
+  const fill = document.getElementById("bloat-progress-fill");
+  if (label) label.textContent = st.stage ? L(st.stage) : L("Scanning all drives for bloat...");
+  if (stats) stats.textContent = `${Number(st.progress_pct || 0)}%`;
+  if (fill) fill.style.width = `${Math.max(5, Number(st.progress_pct || 0))}%`;
+
+  if (st.state === "done" || st.state === "error" || st.state === "cancelled") {
+    if (state.bloatTimer) {
+      clearInterval(state.bloatTimer);
+      state.bloatTimer = null;
+    }
+    document.getElementById("btn-bloat-scan")?.classList.remove("hidden");
+    document.getElementById("btn-bloat-cancel")?.classList.add("hidden");
+    document.getElementById("bloat-progress")?.classList.add("hidden");
+
+    if (st.state === "done") {
+      state.bloatData = st;
+      const badge = document.getElementById("nav-bloat-badge");
+      if (badge && st.summary?.total_human) {
+        badge.textContent = st.summary.total_human;
+        badge.classList.remove("hidden");
+      }
+      renderBloatView();
+      showToast(L("All-drives bloat scan complete"), "good");
+    } else if (st.state === "error") {
+      showToast(st.error || L("Bloat scan failed"), "danger");
+    }
+  }
+}
+
+function renderBloatView() {
+  const tbody = document.getElementById("bloat-tbody");
+  const metaEl = document.getElementById("bloat-meta");
+  const summaryEl = document.getElementById("bloat-summary");
+  const selectBtn = document.getElementById("btn-bloat-select-safe");
+  if (!tbody) return;
+
+  const data = state.bloatData;
+  if (!data || !Array.isArray(data.items)) {
+    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:28px;">${LH("Click Scan All Drives to find leftover installers, temp files, stale dev caches, and cross-drive duplicates.")}</td></tr>`;
+    summaryEl?.classList.add("hidden");
+    selectBtn?.classList.add("hidden");
+    return;
+  }
+
+  const catFilter = document.getElementById("bloat-category-filter")?.value || "";
+  const items = data.items.filter((it) => !catFilter || it.category === catFilter);
+  const cats = data.summary?.categories || {};
+  if (summaryEl) {
+    summaryEl.classList.remove("hidden");
+    summaryEl.innerHTML = `
+      <div class="ram-kpi-box"><span class="muted small-text">${LH("Total Bloat Found")}</span><strong>${escapeHtml(data.summary?.total_human || "0 B")}</strong></div>
+      <div class="ram-kpi-box"><span class="muted small-text">${LH("Installers & ISOs")}</span><strong>${escapeHtml(cats.installers?.human || "0 B")}</strong></div>
+      <div class="ram-kpi-box"><span class="muted small-text">${LH("Temp & Leftovers")}</span><strong>${escapeHtml(cats.temp_logs?.human || "0 B")}</strong></div>
+      <div class="ram-kpi-box"><span class="muted small-text">${LH("Dev & Build Cache")}</span><strong>${escapeHtml(cats.dev_caches?.human || "0 B")}</strong></div>
+      <div class="ram-kpi-box"><span class="muted small-text">${LH("Cross-Drive Duplicates")}</span><strong>${escapeHtml(cats.duplicates?.human || "0 B")}</strong></div>
+    `;
+  }
+  if (metaEl) {
+    metaEl.textContent = L("{count} bloat items across {drives} drives", {
+      count: items.length,
+      drives: data.summary?.drives_scanned || 1,
+    });
+  }
+  selectBtn?.classList.toggle("hidden", items.length === 0);
+
+  tbody.innerHTML = "";
+  if (items.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:28px;">${LH("No bloat items matched this filter.")}</td></tr>`;
+    return;
+  }
+
+  const maxBytes = Math.max(1, ...items.map((it) => Number(it.size_bytes || 0)));
+  for (const item of items) {
+    const tr = document.createElement("tr");
+    const excluded = isPathExcludedLocal(item.path);
+    const checked = !excluded && isItemSelected(item.path, false);
+    const pct = Math.min(100, (Number(item.size_bytes || 0) / maxBytes) * 100);
+    tr.innerHTML = `
+      <td class="col-check"><input class="chk-box" type="checkbox" ${checked ? "checked" : ""} ${excluded ? "disabled" : ""} /></td>
+      <td>
+        <div class="item-name-line">
+          ${item.is_dir ? ICON_FOLDER : ICON_FILE}
+          <strong>${escapeHtml(item.name)}</strong>
+          <span class="bloat-tag bloat">${LH(item.category_label || "Bloat")}</span>
+          ${excluded ? `<span class="badge badge-info">${LH("Always Keep")}</span>` : ""}
+        </div>
+        <div class="item-human-hint">${escapeHtml(item.reason || "")}</div>
+        <div class="item-subpath" title="${escapeHtml(item.path)}">${escapeHtml(item.path)}</div>
+        <div class="inline-bar-track"><div class="inline-bar-fill" style="width:${pct}%"></div></div>
+      </td>
+      <td class="col-risk"><span class="badge badge-info">${escapeHtml(item.drive || "PC")}</span></td>
+      <td class="col-risk">${renderRiskBadge(item.risk_level || "caution", item.risk_reason)}</td>
+      <td class="col-date">${escapeHtml(formatModified(item.modified_date, item.age_days))}</td>
+      <td class="col-size">${escapeHtml(item.size_human)}</td>
+      <td class="col-actions">
+        <div class="row-actions">
+          <button class="btn btn-soft btn-xs btn-keep-toggle">${excluded ? L("Allow") : L("Keep")}</button>
+          <button class="btn btn-soft btn-xs btn-open">${LH("Open Folder")}</button>
+        </div>
+      </td>
+    `;
+    const cb = tr.querySelector('input[type="checkbox"]');
+    if (!excluded) {
+      cb?.addEventListener("change", () => {
+        setItemSelected(
+          {
+            path: item.path,
+            name: item.name,
+            size_bytes: item.size_bytes,
+            size_human: item.size_human,
+            risk_level: item.risk_level || "caution",
+            risk_reason: item.risk_reason || "",
+            contents_only: false,
+            source: "bloat",
+          },
+          cb.checked
+        );
+      });
+    }
+    tr.querySelector(".btn-open")?.addEventListener("click", () => api().open_in_explorer(item.path));
+    tr.querySelector(".btn-keep-toggle")?.addEventListener("click", async () => {
+      if (excluded) {
+        state.exclusions = await api().remove_exclusion(item.path);
+      } else {
+        state.exclusions = await api().add_exclusion(item.path);
+        setItemSelected({ path: item.path, contents_only: false }, false);
+      }
+      updateHeaderCounts(state.exclusions);
+      renderBloatView();
+    });
+    tbody.appendChild(tr);
+  }
+}
+
+function selectSafeBloatItems() {
+  const items = state.bloatData?.items || [];
+  let added = 0;
+  for (const item of items) {
+    if (isPathExcludedLocal(item.path)) continue;
+    if (item.risk_level === "safe" || item.category === "temp_logs") {
+      setItemSelected(
+        {
+          path: item.path,
+          name: item.name,
+          size_bytes: item.size_bytes,
+          size_human: item.size_human,
+          risk_level: item.risk_level || "safe",
+          risk_reason: item.risk_reason || "",
+          contents_only: false,
+          source: "bloat",
+        },
+        true
+      );
+      added += 1;
+    }
+  }
+  renderBloatView();
+  showToast(
+    added > 0 ? L("Selected {count} safe bloat items", { count: added }) : L("No safe bloat items to select"),
+    added > 0 ? "good" : "info"
+  );
+}
+
+async function loadMemoryView() {
+  const [mem, startup] = await Promise.all([api().get_memory_status(), api().get_startup_items()]);
+  state.memoryData = mem;
+  state.startupItems = Array.isArray(startup) ? startup : [];
+  renderMemoryView();
+}
+
+function renderMemoryView() {
+  const mem = state.memoryData;
+  if (!mem) return;
+  const usedEl = document.getElementById("ram-used-text");
+  const totalEl = document.getElementById("ram-total-text");
+  const subEl = document.getElementById("ram-sub-text");
+  const barEl = document.getElementById("ram-bar-fill");
+  const navBadge = document.getElementById("nav-ram-badge");
+
+  if (usedEl) usedEl.textContent = `${mem.used_human} (${mem.used_pct}%)`;
+  if (totalEl) totalEl.textContent = L("of {total}", { total: mem.total_human });
+  if (subEl) {
+    subEl.textContent = L("Available: {avail} | Pagefile: {swap} / {swapTotal}", {
+      avail: mem.available_human,
+      swap: mem.swap_used_human,
+      swapTotal: mem.swap_total_human,
+    });
+  }
+  if (barEl) {
+    barEl.style.width = `${Math.min(100, Number(mem.used_pct || 0))}%`;
+    barEl.classList.toggle("warn", Number(mem.used_pct || 0) >= 80);
+  }
+  if (navBadge) {
+    navBadge.textContent = `${Math.round(Number(mem.used_pct || 0))}%`;
+    navBadge.classList.remove("hidden");
+  }
+
+  const appsBody = document.getElementById("ram-apps-tbody");
+  if (appsBody) {
+    appsBody.innerHTML = "";
+    for (const app of mem.top_apps || []) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><strong>${escapeHtml(app.display_name || app.name)}</strong><div class="item-subpath">${escapeHtml(app.name)}</div></td>
+        <td class="col-count">${Number(app.process_count || 1)}</td>
+        <td class="col-size">${escapeHtml(app.rss_human)}</td>
+        <td class="col-actions">
+          ${app.can_close ? `<button class="btn btn-soft btn-xs btn-close-app">${LH("Close App")}</button>` : `<span class="muted small-text">${LH("System")}</span>`}
+        </td>
+      `;
+      tr.querySelector(".btn-close-app")?.addEventListener("click", async () => {
+        const res = await api().close_app_group(app.name);
+        showToast(
+          res.ok
+            ? L("Closed {name} ({freed} freed)", { name: app.display_name || app.name, freed: res.freed_estimate_human })
+            : (res.error || L("Could not close app")),
+          res.ok ? "good" : "warn"
+        );
+        await loadMemoryView();
+      });
+      appsBody.appendChild(tr);
+    }
+  }
+
+  const startupBody = document.getElementById("startup-tbody");
+  if (startupBody) {
+    startupBody.innerHTML = "";
+    const list = state.startupItems || [];
+    if (list.length === 0) {
+      startupBody.innerHTML = `<tr><td colspan="3" class="muted" style="text-align:center;padding:20px;">${LH("No Windows startup Run entries found.")}</td></tr>`;
+    } else {
+      for (const item of list) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>
+            <strong>${escapeHtml(item.name)}</strong>
+            <div class="item-subpath" title="${escapeHtml(item.command)}">${escapeHtml(item.scope_label)} | ${escapeHtml(item.command)}</div>
+          </td>
+          <td class="col-risk"><span class="badge ${item.enabled ? "badge-warn" : "badge-safe"}">${item.enabled ? LH("Enabled") : LH("Disabled")}</span></td>
+          <td class="col-actions">
+            <button class="btn btn-soft btn-xs btn-toggle-startup">${item.enabled ? LH("Disable") : LH("Enable")}</button>
+          </td>
+        `;
+        tr.querySelector(".btn-toggle-startup")?.addEventListener("click", async () => {
+          const res = await api().set_startup_item_enabled(item.id, !item.enabled);
+          if (!res.ok) {
+            showToast(res.error || L("Could not update startup item"), "warn");
+          } else {
+            showToast(item.enabled ? L("Disabled {name} at startup", { name: item.name }) : L("Enabled {name} at startup", { name: item.name }), "good");
+            await loadMemoryView();
+          }
+        });
+        startupBody.appendChild(tr);
+      }
+    }
+  }
+}
+
+async function handleTrimRam() {
+  const btn = document.getElementById("btn-ram-trim");
+  const banner = document.getElementById("ram-result-banner");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api().trim_ram(true);
+    if (banner && res.ok) {
+      banner.classList.remove("hidden");
+      banner.textContent = L("RAM Boosted: {before} -> {after} used ({freed} freed across {count} processes)", {
+        before: res.before_used_human,
+        after: res.after_used_human,
+        freed: res.freed_human,
+        count: res.trimmed_count || 0,
+      });
+    }
+    showToast(L("Freed {freed} of RAM", { freed: res.freed_human || "0 B" }), "good");
+    await loadMemoryView();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 /* ==================== BOOTSTRAP & EVENT LISTENERS ==================== */
 
 function bindEvents() {
@@ -3464,6 +3816,14 @@ function bindEvents() {
   document.getElementById("large-filter")?.addEventListener("input", renderLargeSpacesTable);
   document.getElementById("large-space-filter")?.addEventListener("change", renderLargeSpacesTable);
   document.getElementById("large-min-mb")?.addEventListener("change", renderLargeSpacesTable);
+  document.getElementById("large-bloat-filter")?.addEventListener("change", renderLargeSpacesTable);
+  document.getElementById("btn-large-select-bloat")?.addEventListener("click", selectLargeLikelyBloat);
+  document.getElementById("btn-bloat-scan")?.addEventListener("click", startBloatScan);
+  document.getElementById("btn-bloat-cancel")?.addEventListener("click", cancelBloatScan);
+  document.getElementById("bloat-category-filter")?.addEventListener("change", renderBloatView);
+  document.getElementById("btn-bloat-select-safe")?.addEventListener("click", selectSafeBloatItems);
+  document.getElementById("btn-ram-refresh")?.addEventListener("click", loadMemoryView);
+  document.getElementById("btn-ram-trim")?.addEventListener("click", handleTrimRam);
   document.getElementById("btn-large-mode-files")?.addEventListener("click", () => {
     state.largeMode = "files";
     document.getElementById("btn-large-mode-files")?.classList.add("active");

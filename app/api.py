@@ -68,6 +68,14 @@ from app.system_tools import (
     run_winsxs_cleanup,
     set_hibernation_enabled,
 )
+from app.bloat_scanner import AllDrivesBloatScanner
+from app.memory_tools import (
+    close_app_group,
+    get_memory_status,
+    get_startup_items,
+    set_startup_item_enabled,
+    trim_ram,
+)
 from app.updater import (
     check_for_updates as updater_check,
     detect_install_kind,
@@ -87,6 +95,7 @@ class DriveSweepAPI:
     def __init__(self) -> None:
         setup_logging()
         self.scanner = DriveScanner()
+        self.bloat_scanner = AllDrivesBloatScanner()
         self._window: webview.Window | None = None
         self._cleanup_lock = threading.Lock()
         self._cleanup_cancel = threading.Event()
@@ -1023,3 +1032,38 @@ class DriveSweepAPI:
 
     def open_log_file(self) -> dict:
         return open_log_file()
+
+    def start_bloat_scan(
+        self,
+        include_duplicates: bool = True,
+        min_installer_mb: float = 1.0,
+        min_dev_mb: float = 1.0,
+        min_dup_mb: float = 1.0,
+    ) -> dict:
+        return self.bloat_scanner.start_scan(
+            include_duplicates=bool(include_duplicates),
+            min_installer_mb=float(min_installer_mb or 1.0),
+            min_dev_mb=float(min_dev_mb or 1.0),
+            min_dup_mb=float(min_dup_mb or 1.0),
+        )
+
+    def get_bloat_status(self) -> dict:
+        return self.bloat_scanner.get_status()
+
+    def cancel_bloat_scan(self) -> dict:
+        return self.bloat_scanner.cancel_scan()
+
+    def get_memory_status(self) -> dict:
+        return get_memory_status()
+
+    def trim_ram(self, purge_standby: bool = True) -> dict:
+        return trim_ram(purge_standby=bool(purge_standby))
+
+    def close_app_group(self, process_name: str) -> dict:
+        return close_app_group(process_name)
+
+    def get_startup_items(self) -> list[dict]:
+        return get_startup_items()
+
+    def set_startup_item_enabled(self, item_id: str, enabled: bool) -> dict:
+        return set_startup_item_enabled(item_id, bool(enabled))
