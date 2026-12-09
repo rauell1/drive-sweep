@@ -1,0 +1,270 @@
+import type {
+  AiAdviceRecord,
+  CleanupTarget,
+  DriveInfo,
+  FollowUpTurn,
+  MemoryStatus,
+  QuickCleanItem,
+  StartupItem,
+  StorageNode,
+  StorageSnapshot,
+  SystemSpaceInfo,
+  AdvisorTarget,
+} from "../types";
+import type { DetectedProject } from "./projectDetector";
+import type { FuzzyDuplicateGroup } from "./fuzzyDuplicates";
+
+export interface BatchPlanCandidate {
+  path: string;
+  name: string;
+  kind: "dir" | "file" | "preset";
+  sizeBytes: number;
+  ageDays?: number;
+  category?: string;
+  safety?: string;
+  deltaBytes?: number;
+}
+
+export interface BatchPlanRecommendation {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  tier: "quick_win" | "stale_cache" | "review";
+  reason: string;
+  rebuildHint: string;
+}
+
+export interface BatchCleanupPlan {
+  executiveSummary: string;
+  estimatedSafeSavingsBytes: number;
+  anomalyHighlight?: string;
+  recommendations: BatchPlanRecommendation[];
+  model: string;
+  analyzedAt: string;
+}
+
+export interface AppInfoPayload {
+  version: string;
+  os: string;
+  home: string;
+  drives: DriveInfo[];
+  is_admin: boolean;
+  exclusions: string[];
+  custom_presets: Array<{
+    id: string;
+    name: string;
+    path: string;
+    contents_only: boolean;
+  }>;
+  history_count: number;
+  lifetime_stats: {
+    runs: number;
+    freed_bytes: number;
+    freed_human: string;
+    items_cleaned: number;
+  };
+  theme: "dark" | "light";
+  language: "en" | "es" | "fr" | "de" | "pt";
+  auto_check_updates: boolean;
+  disclaimer_accepted: boolean;
+  reminder_enabled: boolean;
+  reminder_frequency: "daily" | "weekly" | "monthly";
+  reminder_threshold_pct: number;
+  low_disk_alerts: {
+    has_alerts: boolean;
+    alerts: Array<{
+      drive: string;
+      free_human: string;
+      free_pct: number;
+      used_pct: number;
+    }>;
+  };
+  install_kind: string;
+  data_dir: string;
+  ai_advisor_enabled: boolean;
+  ai_provider: "gemini" | "ollama";
+  ai_api_key_set: boolean;
+  ai_model: string;
+  ai_ollama_url: string;
+  ai_ollama_model: string;
+}
+
+type PyWebViewApi = Record<string, (...args: unknown[]) => Promise<unknown>>;
+
+declare global {
+  interface Window {
+    pywebview?: {
+      api?: PyWebViewApi;
+    };
+  }
+}
+
+let readyPromise: Promise<PyWebViewApi> | null = null;
+
+export function waitForPyWebViewApi(timeoutMs = 10000): Promise<PyWebViewApi> {
+  if (window.pywebview?.api) {
+    return Promise.resolve(window.pywebview.api);
+  }
+  if (!readyPromise) {
+    readyPromise = new Promise<PyWebViewApi>((resolve, reject) => {
+      const start = Date.now();
+      const finish = () => {
+        if (window.pywebview?.api) {
+          resolve(window.pywebview.api);
+          return true;
+        }
+        return false;
+      };
+      const onReady = () => {
+        if (finish()) {
+          window.removeEventListener("pywebviewready", onReady);
+        }
+      };
+      window.addEventListener("pywebviewready", onReady);
+      const timer = setInterval(() => {
+        if (finish()) {
+          clearInterval(timer);
+          window.removeEventListener("pywebviewready", onReady);
+        } else if (Date.now() - start > timeoutMs) {
+          clearInterval(timer);
+          window.removeEventListener("pywebviewready", onReady);
+          reject(new Error("PyWebView native bridge did not initialize in time."));
+        }
+      }, 40);
+    });
+  }
+  return readyPromise;
+}
+
+export async function callNative<T = unknown>(
+  method: string,
+  ...args: unknown[]
+): Promise<T> {
+  const api = await waitForPyWebViewApi();
+  const fn = api[method];
+  if (typeof fn !== "function") {
+    throw new Error(`Native method '${method}' is not available.`);
+  }
+  return (await fn(...args)) as T;
+}
+
+export async function fetchAppInfo(): Promise<AppInfoPayload> {
+  return callNative<AppInfoPayload>("get_app_info");
+}
+
+export async function fetchQuickCleanPresets(): Promise<{
+  items: QuickCleanItem[];
+  total_bytes: number;
+  recommended_bytes: number;
+  is_admin: boolean;
+}> {
+  return callNative("scan_smart_presets");
+}
+
+export async function fetchStorageTree(
+  folderPath?: string | null,
+  maxDepth = 4,
+  maxChildren = 80
+): Promise<{ root_path?: string; scan_engine?: string; tree?: StorageNode; error?: string }> {
+  return callNative("get_storage_tree", folderPath ?? null, maxDepth, maxChildren);
+}
+
+export async function fetchDevProjects(): Promise<DetectedProject[]> {
+  return callNative("get_dev_projects", 200);
+}
+
+export async function fetchFuzzyDuplicates(minSizeMb = 1): Promise<FuzzyDuplicateGroup[]> {
+  return callNative("get_fuzzy_duplicates", minSizeMb, 120);
+}
+
+export async function fetchSystemSnapshot(): Promise<{
+  memory: MemoryStatus;
+  startup: StartupItem[];
+  systemSpace: SystemSpaceInfo;
+}> {
+  const [memory, startup, systemSpace] = await Promise.all([
+    callNative<MemoryStatus>("get_memory_status"),
+    callNative<StartupItem[]>("get_startup_items"),
+    callNative<SystemSpaceInfo>("inspect_system_space", 30),
+  ]);
+  return { memory, startup, systemSpace };
+}
+
+export async function fetchSnapshots(): Promise<StorageSnapshot[]> {
+  return callNative<StorageSnapshot[]>("get_snapshots");
+}
+
+export async function saveNativeSnapshot(
+  label = ""
+): Promise<{ ok: boolean; snapshot?: StorageSnapshot; snapshots?: StorageSnapshot[]; error?: string }> {
+  return callNative("save_snapshot", label);
+}
+
+export async function deleteNativeSnapshot(
+  id: string
+): Promise<{ ok: boolean; snapshots: StorageSnapshot[] }> {
+  return callNative("delete_snapshot", id);
+}
+
+export async function fetchAiCache(): Promise<Record<string, AiAdviceRecord>> {
+  return callNative<Record<string, AiAdviceRecord>>("get_ai_cache");
+}
+
+export async function requestAiAdvice(target: AdvisorTarget): Promise<AiAdviceRecord> {
+  const res = await callNative<{ ok: boolean; advice?: AiAdviceRecord; error?: string }>(
+    "ai_advise_item",
+    target
+  );
+  if (!res.ok || !res.advice) {
+    throw new Error(res.error || "AI Advisor request failed.");
+  }
+  return res.advice;
+}
+
+export async function requestAiFollowUp(
+  target: AdvisorTarget,
+  previousAdvice: AiAdviceRecord | null,
+  history: FollowUpTurn[],
+  question: string
+): Promise<{ answer: string; model: string; answeredAt: string }> {
+  const res = await callNative<{
+    ok: boolean;
+    answer?: string;
+    model?: string;
+    answeredAt?: string;
+    error?: string;
+  }>("ai_followup_item", target, previousAdvice, history, question);
+  if (!res.ok || !res.answer) {
+    throw new Error(res.error || "AI follow-up failed.");
+  }
+  return {
+    answer: res.answer,
+    model: res.model || "",
+    answeredAt: res.answeredAt || new Date().toISOString(),
+  };
+}
+
+export async function requestBatchCleanupPlan(
+  candidates: BatchPlanCandidate[],
+  opts: { sourceLabel: string; mode: "scan" | "diff" }
+): Promise<BatchCleanupPlan> {
+  const res = await callNative<{ ok: boolean; plan?: BatchCleanupPlan; error?: string }>(
+    "ai_batch_plan",
+    candidates,
+    opts.sourceLabel,
+    opts.mode
+  );
+  if (!res.ok || !res.plan) {
+    throw new Error(res.error || "AI Cleanup Plan request failed.");
+  }
+  return res.plan;
+}
+
+export function targetsToNativePayload(targets: CleanupTarget[]) {
+  return targets.map((t) => ({
+    path: t.path,
+    contents_only: Boolean(t.contentsOnly),
+    is_docker_prune: Boolean(t.isDockerPrune),
+    label: t.label,
+  }));
+}

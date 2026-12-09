@@ -1252,3 +1252,350 @@ class DriveScanner:
                     for d in (deleted_set | cleared_set)
                 ):
                     del self._scan_cache[ckey]
+
+    def get_storage_tree(
+        self,
+        folder_path: str | None = None,
+        *,
+        max_depth: int = 4,
+        max_children: int = 80,
+    ) -> dict:
+        """Serialize the indexed tree as a StorageNode hierarchy for the Treemap/Sunburst UI."""
+        cat_map = {
+            "Code & Packages": "dev",
+            "Logs, Cache & Temp": "cache",
+            "Media & Video": "media",
+            "Archives & Images": "archive",
+            "Documents & Data": "documents",
+        }
+        cat_exts, _ = _category_extensions_map()
+        ext_to_cat: dict[str, str] = {}
+        for display_cat, exts in cat_exts.items():
+            mapped = cat_map.get(display_cat, "other")
+            for ext in exts:
+                ext_to_cat[ext] = mapped
+
+        def _map_safety(risk_level: str, is_protected: bool) -> str:
+            if is_protected or risk_level == "critical":
+                return "protected"
+            if risk_level == "safe":
+                return "safe"
+            return "review"
+
+        with self._lock:
+            target = os.path.normpath(folder_path) if folder_path else self.root_path
+            if not target or target not in self._nodes:
+                return {"error": "No scanned folder available."}
+
+            def build_node(dpath: str, depth: int) -> dict:
+                node = self._nodes[dpath]
+                mtime_str, age_days = _format_mtime(node.latest_mtime)
+                risk = classify_path_risk(
+                    node.path,
+                    is_dir=True,
+                    age_days=age_days,
+                    is_dev_bloat=node.is_dev_bloat,
+                )
+                safety = _map_safety(risk["risk_level"], node.is_protected)
+                category = "system" if node.is_protected else ("dev" if node.is_dev_bloat else "other")
+
+                children_out: list[dict] = []
+                if depth < max_depth:
+                    raw_children: list[tuple[int, str, object]] = []
+                    for cpath in node.child_dirs:
+                        cnode = self._nodes.get(cpath)
+                        if cnode and cnode.total_size > 0:
+                            raw_children.append((cnode.total_size, "dir", cpath))
+                    for tup in node.files:
+                        if tup[1] > 0:
+                            raw_children.append((tup[1], "file", tup))
+
+                    raw_children.sort(key=lambda x: x[0], reverse=True)
+                    for _sz, kind, payload in raw_children[:max_children]:
+                        if kind == "dir":
+                            children_out.append(build_node(str(payload), depth + 1))
+                        else:
+                            fname, fsize, fmtime, ext = payload  # type: ignore[misc]
+                            fpath = os.path.join(node.path, fname)
+                            fm_str, f_age = _format_mtime(fmtime)
+                            f_prot = node.is_protected or is_os_protected_path(fpath)
+                            f_risk = classify_path_risk(fpath, is_dir=False, age_days=f_age)
+                            f_cat = "system" if f_prot else ("dev" if node.is_dev_bloat else ext_to_cat.get(ext, "other"))
+                            children_out.append(
+                                {
+                                    "id": fpath,
+                                    "name": fname,
+                                    "path": fpath,
+                                    "kind": "file",
+                                    "size": fsize,
+                                    "itemCount": 1,
+                                    "modifiedAt": fm_str,
+                                    "ageDays": f_age,
+                                    "ext": ext,
+                                    "category": f_cat,
+                                    "safety": _map_safety(f_risk["risk_level"], f_prot),
+                                    "riskReason": f_risk["risk_reason"],
+                                    "isDevBloat": False,
+                                }
+                            )
+
+                    # Infer dominant category for non-system/non-dev directories
+                    if category == "other" and children_out:
+                        cat_sizes: dict[str, int] = {}
+                        for ch in children_out:
+                            cc = ch.get("category", "other")
+                            cat_sizes[cc] = cat_sizes.get(cc, 0) + int(ch.get("size", 0))
+                        if cat_sizes:
+                            category = max(cat_sizes.items(), key=lambda kv: kv[1])[0]
+
+                return {
+                    "id": node.path,
+                    "name": node.name or node.path,
+                    "path": node.path,
+                    "kind": "dir",
+                    "size": node.total_size,
+                    "itemCount": node.total_file_count,
+                    "modifiedAt": mtime_str,
+                    "ageDays": age_days,
+                    "ext": "",
+                    "category": category,
+                    "safety": safety,
+                    "riskReason": risk["risk_reason"],
+                    "isDevBloat": node.is_dev_bloat,
+                    "children": children_out,
+                }
+
+            return {
+                "root_path": self.root_path,
+                "scan_engine": self.scan_engine,
+                "tree": build_node(target, 0),
+            }
+
+    def get_dev_projects(self, limit: int = 200) -> list[dict]:
+        """Group coding projects across the entire indexed drive with rebuildable caches and idle age."""
+        cache_hints: dict[str, tuple[str, str]] = {
+            "node_modules": ("node", "npm install / pnpm install"),
+            ".next": ("node", "npm run build"),
+            ".nuxt": ("node", "npm run build"),
+            ".svelte-kit": ("node", "npm run build"),
+            ".angular": ("node", "ng build"),
+            ".turbo": ("node", "turbo run build"),
+            ".parcel-cache": ("node", "parcel build"),
+            "target": ("rust", "cargo build"),
+            ".venv": ("python", "python -m venv .venv && pip install -r requirements.txt"),
+            "venv": ("python", "python -m venv venv && pip install -r requirements.txt"),
+            "__pycache__": ("python", "Rebuilt automatically by Python"),
+            ".pytest_cache": ("python", "Rebuilt on next pytest run"),
+            ".mypy_cache": ("python", "Rebuilt on next mypy run"),
+            ".ruff_cache": ("python", "Rebuilt on next ruff check"),
+            ".gradle": ("java", "./gradlew build"),
+            "dist": ("web", "Rebuild via project build script"),
+            "build": ("web", "Rebuild via project build script"),
+            "coverage": ("web", "Rebuilt on next test coverage run"),
+            ".cache": ("other", "Rebuilt automatically by tool"),
+        }
+        manifests: dict[str, tuple[str, str]] = {
+            "package.json": ("node", "Node.js / TypeScript"),
+            "package-lock.json": ("node", "Node.js / TypeScript"),
+            "pnpm-lock.yaml": ("node", "Node.js / TypeScript"),
+            "yarn.lock": ("node", "Node.js / TypeScript"),
+            "cargo.toml": ("rust", "Rust / Cargo"),
+            "pyproject.toml": ("python", "Python"),
+            "requirements.txt": ("python", "Python"),
+            "go.mod": ("go", "Go"),
+            "pom.xml": ("java", "Java / Maven"),
+            "build.gradle": ("java", "Java / Gradle"),
+            "build.gradle.kts": ("java", "Kotlin / Gradle"),
+        }
+        eco_labels = {
+            "node": "Node.js / TypeScript",
+            "rust": "Rust / Cargo",
+            "python": "Python",
+            "java": "Java / Gradle",
+            "go": "Go",
+            "web": "Web Build",
+            "other": "Dev Workspace",
+        }
+
+        projects: list[dict] = []
+        with self._lock:
+            for dpath, node in self._nodes.items():
+                if node.is_protected or node.name.lower() in cache_hints:
+                    continue
+                if not node.child_dirs:
+                    continue
+
+                manifest_eco: str | None = None
+                manifest_label = ""
+                manifest_marker = ""
+                newest_src_mtime = 0.0
+
+                for fname, _fsize, fmtime, _ext in node.files:
+                    low = fname.lower()
+                    if not manifest_eco and low in manifests:
+                        manifest_eco, manifest_label = manifests[low]
+                        manifest_marker = fname
+                    if fmtime > newest_src_mtime:
+                        newest_src_mtime = fmtime
+
+                direct_caches: list[dict] = []
+                for cpath in node.child_dirs:
+                    cnode = self._nodes.get(cpath)
+                    if not cnode or cnode.total_size <= 0:
+                        continue
+                    clow = cnode.name.lower()
+                    if clow in cache_hints:
+                        hint_eco, rebuild_cmd = cache_hints[clow]
+                        _mstr, cage = _format_mtime(cnode.latest_mtime)
+                        direct_caches.append(
+                            {
+                                "id": cnode.path,
+                                "name": cnode.name,
+                                "path": cnode.path,
+                                "sizeBytes": cnode.total_size,
+                                "fileCount": cnode.total_file_count,
+                                "ageDays": cage,
+                                "rebuildCmd": rebuild_cmd,
+                                "_eco": hint_eco,
+                            }
+                        )
+                    elif cnode.latest_mtime > newest_src_mtime:
+                        newest_src_mtime = cnode.latest_mtime
+
+                if not direct_caches:
+                    continue
+                if not manifest_eco and not any(c["name"].lower() in ("node_modules", ".venv", "venv", "target", ".next") for c in direct_caches):
+                    continue
+
+                cache_bytes = sum(c["sizeBytes"] for c in direct_caches)
+                source_bytes = max(0, node.total_size - cache_bytes)
+                ratio_pct = round((cache_bytes / node.total_size) * 100, 1) if node.total_size > 0 else 0.0
+                src_mtime_str, idle_days = _format_mtime(newest_src_mtime or node.latest_mtime)
+
+                eco = manifest_eco or direct_caches[0]["_eco"]
+                eco_label = manifest_label or eco_labels.get(eco, "Dev Workspace")
+                for c in direct_caches:
+                    c.pop("_eco", None)
+                direct_caches.sort(key=lambda c: c["sizeBytes"], reverse=True)
+
+                projects.append(
+                    {
+                        "id": node.path,
+                        "name": node.name or node.path,
+                        "path": node.path,
+                        "ecosystem": eco,
+                        "ecosystemLabel": eco_label,
+                        "manifestMarker": manifest_marker or direct_caches[0]["name"],
+                        "totalBytes": node.total_size,
+                        "cacheBytes": cache_bytes,
+                        "sourceBytes": source_bytes,
+                        "cacheRatioPct": ratio_pct,
+                        "idleDays": idle_days,
+                        "lastModified": src_mtime_str,
+                        "caches": direct_caches,
+                    }
+                )
+
+        projects.sort(key=lambda p: p["cacheBytes"], reverse=True)
+        return projects[:limit]
+
+    def get_fuzzy_duplicates(self, min_size_mb: float = 1.0, limit: int = 120) -> list[dict]:
+        """Find near-duplicate files by normalized filename (browser copies, _backup, versioned installers)."""
+        import re
+
+        min_bytes = max(1, int(min_size_mb * 1024 * 1024))
+        buckets: dict[str, dict] = {}
+
+        re_copy_paren = re.compile(r"\s*\(\d+\)\s*$")
+        re_backup = re.compile(r"[\s._-]+(copy|backup|bak|archive|old|duplicate)(\s*\d*)?$", re.I)
+        re_ver = re.compile(r"([\s._-]?v\d+(?:\.\d+)*)$", re.I)
+        re_sep = re.compile(r"[\s._-]+")
+
+        def normalize_key(name: str) -> tuple[str, str, str] | None:
+            dot = name.rfind(".")
+            if dot <= 0:
+                return None
+            stem = name[:dot]
+            ext = name[dot:].lower()
+            cleaned = stem.lower()
+            tag = "Original"
+            if re_copy_paren.search(cleaned):
+                cleaned = re_copy_paren.sub("", cleaned)
+                tag = "Copy suffix"
+            if re_backup.search(cleaned):
+                cleaned = re_backup.sub("", cleaned)
+                tag = "Backup / Copy"
+            ver_m = re_ver.search(cleaned)
+            if ver_m:
+                cleaned = cleaned[: len(cleaned) - len(ver_m.group(1))]
+                tag = ver_m.group(1).lstrip(" ._-").upper()
+            cleaned = re_sep.sub(" ", cleaned.rstrip(" ._-")).strip()
+            if len(cleaned) < 3:
+                return None
+            return f"{cleaned}|{ext}", ext, tag
+
+        with self._lock:
+            for dpath, node in self._nodes.items():
+                if node.is_protected or node.is_dev_bloat:
+                    continue
+                for fname, fsize, fmtime, _ext in node.files:
+                    if fsize < min_bytes:
+                        continue
+                    parsed = normalize_key(fname)
+                    if not parsed:
+                        continue
+                    key, ext, tag = parsed
+                    fpath = os.path.join(dpath, fname)
+                    if is_os_protected_path(fpath):
+                        continue
+                    mtime_str, age_days = _format_mtime(fmtime)
+                    risk = classify_path_risk(fpath, is_dir=False, age_days=age_days)
+                    safety = "protected" if risk["risk_level"] == "critical" else ("safe" if risk["risk_level"] == "safe" else "review")
+                    entry = {
+                        "path": fpath,
+                        "name": fname,
+                        "sizeBytes": fsize,
+                        "ageDays": age_days,
+                        "modifiedAt": mtime_str,
+                        "safety": safety,
+                        "matchTag": tag,
+                    }
+                    b = buckets.get(key)
+                    if b:
+                        b["entries"].append(entry)
+                    else:
+                        buckets[key] = {
+                            "baseLabel": key.split("|", 1)[0],
+                            "ext": ext,
+                            "entries": [entry],
+                        }
+
+        groups: list[dict] = []
+        for key, b in buckets.items():
+            if len(b["entries"]) < 2:
+                continue
+            ordered = sorted(b["entries"], key=lambda e: (e["ageDays"], len(e["name"])))
+            reclaimable = sum(e["sizeBytes"] for e in ordered[1:])
+            has_ver = any(e["matchTag"].startswith("V") and len(e["matchTag"]) > 1 and e["matchTag"][1].isdigit() for e in ordered)
+            has_copy = any(e["matchTag"] in ("Copy suffix", "Backup / Copy") for e in ordered)
+            reason = (
+                "Multiple versions of the same installer or archive"
+                if has_ver
+                else ("Duplicate download or backup copy" if has_copy else "Same filename pattern across folders")
+            )
+            items = []
+            for idx, e in enumerate(ordered):
+                items.append({**e, "keepRecommended": idx == 0, "excluded": False})
+            groups.append(
+                {
+                    "id": key,
+                    "baseLabel": b["baseLabel"],
+                    "ext": b["ext"],
+                    "reason": reason,
+                    "reclaimableBytes": reclaimable,
+                    "items": items,
+                }
+            )
+
+        groups.sort(key=lambda g: g["reclaimableBytes"], reverse=True)
+        return groups[:limit]

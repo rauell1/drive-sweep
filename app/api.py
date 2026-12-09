@@ -13,7 +13,20 @@ from pathlib import Path
 import webview
 
 from app import __version__
+from app.ai_advisor import (
+    advise_storage_item,
+    followup_storage_item,
+    generate_batch_cleanup_plan,
+    load_ai_cache,
+    save_ai_cache_entry,
+)
 from app.duplicates import find_duplicates
+from app.snapshots import (
+    create_snapshot_from_scanner,
+    delete_snapshot as delete_saved_snapshot,
+    load_snapshots,
+    record_snapshot,
+)
 from app.logger import clear_logs, get_log_path, get_logger, open_log_file, read_recent_logs, setup_logging
 from app.presets import scan_large_spaces, scan_smart_presets
 from app.safety import (
@@ -52,6 +65,7 @@ from app.storage import (
     load_settings,
     remove_custom_preset,
     remove_exclusion,
+    set_ai_settings,
     set_auto_check_updates,
     set_language,
     set_reminder_settings,
@@ -160,6 +174,12 @@ class DriveSweepAPI:
             "low_disk_alerts": evaluate_low_disk_alerts(threshold_free_pct=rem_pct),
             "install_kind": detect_install_kind(),
             "data_dir": str(get_app_data_dir()),
+            "ai_advisor_enabled": settings["ai_advisor_enabled"],
+            "ai_provider": settings["ai_provider"],
+            "ai_api_key_set": bool(settings["ai_api_key"]),
+            "ai_model": settings["ai_model"],
+            "ai_ollama_url": settings["ai_ollama_url"],
+            "ai_ollama_model": settings["ai_ollama_model"],
         }
 
     def set_theme(self, theme: str) -> dict:
@@ -1067,3 +1087,122 @@ class DriveSweepAPI:
 
     def set_startup_item_enabled(self, item_id: str, enabled: bool) -> dict:
         return set_startup_item_enabled(item_id, bool(enabled))
+
+    # --- v2 Visual Profiler, Dev Projects, Fuzzy Duplicates, Snapshots & Opt-in AI Advisor ---
+
+    def get_storage_tree(
+        self,
+        folder_path: str | None = None,
+        max_depth: int = 4,
+        max_children: int = 80,
+    ) -> dict:
+        return self.scanner.get_storage_tree(
+            folder_path=folder_path,
+            max_depth=max(1, min(6, int(max_depth or 4))),
+            max_children=max(10, min(200, int(max_children or 80))),
+        )
+
+    def get_dev_projects(self, limit: int = 200) -> list[dict]:
+        return self.scanner.get_dev_projects(limit=max(1, min(500, int(limit or 200))))
+
+    def get_fuzzy_duplicates(self, min_size_mb: float = 1.0, limit: int = 120) -> list[dict]:
+        exclusions = get_exclusions()
+        excl_norms = [os.path.normcase(os.path.normpath(e)) for e in exclusions]
+        groups = self.scanner.get_fuzzy_duplicates(
+            min_size_mb=max(0.1, float(min_size_mb or 1.0)),
+            limit=max(1, min(300, int(limit or 120))),
+        )
+        if excl_norms:
+            for g in groups:
+                for item in g.get("items", []):
+                    pnorm = os.path.normcase(os.path.normpath(item["path"]))
+                    item["excluded"] = any(
+                        pnorm == en or pnorm.startswith(en.rstrip("\\/") + os.sep)
+                        for en in excl_norms
+                    )
+        return groups
+
+    def get_snapshots(self) -> list[dict]:
+        return load_snapshots()
+
+    def save_snapshot(self, label: str = "") -> dict:
+        snap = create_snapshot_from_scanner(self.scanner, custom_label=str(label or ""))
+        if not snap:
+            return {"ok": False, "error": "Scan a drive or folder first before saving a snapshot."}
+        all_snaps = record_snapshot(snap)
+        return {"ok": True, "snapshot": snap, "snapshots": all_snaps}
+
+    def delete_snapshot(self, snapshot_id: str) -> dict:
+        all_snaps = delete_saved_snapshot(str(snapshot_id or ""))
+        return {"ok": True, "snapshots": all_snaps}
+
+    def set_ai_settings(
+        self,
+        enabled: bool,
+        provider: str = "gemini",
+        api_key: str = "",
+        model: str = "gemini-2.5-flash",
+        ollama_url: str = "http://localhost:11434",
+        ollama_model: str = "llama3.2",
+    ) -> dict:
+        current = load_settings()
+        # Preserve existing API key if UI sends sentinel "__KEEP__"
+        effective_key = current["ai_api_key"] if api_key == "__KEEP__" else api_key
+        saved = set_ai_settings(
+            enabled=bool(enabled),
+            provider=provider,
+            api_key=effective_key,
+            model=model,
+            ollama_url=ollama_url,
+            ollama_model=ollama_model,
+        )
+        return {
+            "ok": True,
+            "ai_advisor_enabled": saved["ai_advisor_enabled"],
+            "ai_provider": saved["ai_provider"],
+            "ai_api_key_set": bool(saved["ai_api_key"]),
+            "ai_model": saved["ai_model"],
+            "ai_ollama_url": saved["ai_ollama_url"],
+            "ai_ollama_model": saved["ai_ollama_model"],
+        }
+
+    def get_ai_cache(self) -> dict:
+        return load_ai_cache()
+
+    def ai_advise_item(self, item: dict) -> dict:
+        try:
+            settings = load_settings()
+            advice = advise_storage_item(item, settings)
+            key = os.path.normcase(os.path.normpath(str(item.get("path") or item.get("name") or "")))
+            if key:
+                save_ai_cache_entry(key, advice)
+            return {"ok": True, "advice": advice}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def ai_followup_item(
+        self,
+        item: dict,
+        previous_advice: dict | None,
+        history: list[dict] | None,
+        question: str,
+    ) -> dict:
+        try:
+            settings = load_settings()
+            res = followup_storage_item(item, previous_advice, history, question, settings)
+            return {"ok": True, **res}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def ai_batch_plan(
+        self,
+        candidates: list[dict],
+        source_label: str = "",
+        mode: str = "scan",
+    ) -> dict:
+        try:
+            settings = load_settings()
+            plan = generate_batch_cleanup_plan(candidates, source_label, mode, settings)
+            return {"ok": True, "plan": plan}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}

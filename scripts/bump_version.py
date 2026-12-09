@@ -30,8 +30,8 @@ def _v(pattern: str) -> str:
 LOCATIONS: list[tuple[str, str, str]] = [
     ("app/__init__.py", _v(r'__version__ = "{V}"'), '__version__ = "{new}"'),
     ("installer/DriveSweep.iss", _v(r'#define MyAppVersion "{V}"'), '#define MyAppVersion "{new}"'),
-    ("app/ui/app.js", _v(r'  version: "{V}",'), '  version: "{new}",'),
-    ("app/ui/index.html", _v(r'class="ver-chip">v{V}<'), 'class="ver-chip">v{new}<'),
+    ("frontend/package.json", _v(r'"version": "{V}"'), '"version": "{new}"'),
+    ("frontend/src/App.tsx", _v(r'useState\("{V}"\)'), 'useState("{new}")'),
     ("version_info.txt", _v(r"u'FileVersion', u'{V}\.0'"), "u'FileVersion', u'{new}.0'"),
     ("version_info.txt", _v(r"u'ProductVersion', u'{V}\.0'"), "u'ProductVersion', u'{new}.0'"),
     ("packaging/winget/rauell1.DriveSweep.yaml", _v(r"PackageVersion: {V}"), "PackageVersion: {new}"),

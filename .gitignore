@@ -7,3 +7,4 @@ dist/
 *.spec
 *.log
 .env
+frontend/node_modules/

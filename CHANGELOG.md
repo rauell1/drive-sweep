@@ -6,6 +6,16 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-10
+
+### Added
+- **Redesigned React + Tailwind interface:** Clean light and dark themes with tabular byte alignment, a `Ctrl+K` Command Palette, a floating **What-If Space Preview** staging bar, and a slide-over **Cleanup Preview & Safety Check** drawer.
+- **Zoomable Squarified Treemap & Radial Sunburst:** Interactive disk map with click-to-zoom breadcrumbs, color-by Category / Age / Safety modes, and a minimum tile threshold filter.
+- **Storage Trends & Scan-to-Scan Diffing:** Automatically captures compact local storage snapshots after drive scans and cleanups, plots usage over time, and diffs any two snapshots to highlight growing, new, reclaimed, and removed folders.
+- **Dev Projects hub:** Groups software projects across scanned drives by manifest (`package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`, `build.gradle`), tracks project idle days and cache-to-source ratios, shows rebuild commands, and lets you select stale caches in one click.
+- **Fuzzy / Versioned Duplicate detection:** Finds near-duplicates such as browser copies (`file (1).exe`), backup clones (`_copy`, `_backup`), and multi-version installers alongside exact SHA-256 duplicates.
+- **Optional AI Cleanup Advisor (off by default):** Opt-in single-item safety verdicts and batch cleanup plans using your own Gemini API key or a 100% local Ollama instance, sending only path/size/age metadata.
+
 ## [0.8.7] - 2026-12-04
 
 ### Accessibility
@@ -183,7 +193,8 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 ## 0.2.0 to 0.2.8 - 2026-11-15
 - First public release with Administrator mode and CI (0.2.0), then local only privacy guarantees, a SHA-256 verified updater, wider cache detection and interface polish.
 
-[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.8.7...HEAD
+[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/rauell1/drive-sweep/compare/v0.8.7...v0.9.0
 [0.8.7]: https://github.com/rauell1/drive-sweep/compare/v0.8.6...v0.8.7
 [0.8.6]: https://github.com/rauell1/drive-sweep/compare/v0.8.5...v0.8.6
 [0.8.5]: https://github.com/rauell1/drive-sweep/compare/v0.8.4...v0.8.5

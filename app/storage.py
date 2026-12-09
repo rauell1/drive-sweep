@@ -90,6 +90,12 @@ def load_settings() -> dict:
         "reminder_frequency": "weekly",
         "reminder_threshold_pct": 15,
         "auto_clean_safe": False,
+        "ai_advisor_enabled": False,
+        "ai_provider": "gemini",
+        "ai_api_key": "",
+        "ai_model": "gemini-2.5-flash",
+        "ai_ollama_url": "http://localhost:11434",
+        "ai_ollama_model": "llama3.2",
     }
     if not path.exists():
         return default
@@ -128,6 +134,14 @@ def load_settings() -> dict:
             "reminder_frequency": rem_freq,
             "reminder_threshold_pct": rem_pct,
             "auto_clean_safe": bool(data.get("auto_clean_safe", False)),
+            "ai_advisor_enabled": bool(data.get("ai_advisor_enabled", False)),
+            "ai_provider": str(data.get("ai_provider", "gemini")).strip().lower()
+            if str(data.get("ai_provider", "gemini")).strip().lower() in ("gemini", "ollama")
+            else "gemini",
+            "ai_api_key": str(data.get("ai_api_key", "") or "")[:256],
+            "ai_model": str(data.get("ai_model", "gemini-2.5-flash") or "gemini-2.5-flash")[:80],
+            "ai_ollama_url": str(data.get("ai_ollama_url", "http://localhost:11434") or "http://localhost:11434")[:160],
+            "ai_ollama_model": str(data.get("ai_ollama_model", "llama3.2") or "llama3.2")[:80],
         }
     except Exception:
         return default
@@ -163,9 +177,35 @@ def save_settings(settings: dict) -> dict:
         "reminder_frequency": rem_freq,
         "reminder_threshold_pct": rem_pct,
         "auto_clean_safe": bool(settings.get("auto_clean_safe", False)),
+        "ai_advisor_enabled": bool(settings.get("ai_advisor_enabled", False)),
+        "ai_provider": str(settings.get("ai_provider", "gemini")).strip().lower()
+        if str(settings.get("ai_provider", "gemini")).strip().lower() in ("gemini", "ollama")
+        else "gemini",
+        "ai_api_key": str(settings.get("ai_api_key", "") or "")[:256],
+        "ai_model": str(settings.get("ai_model", "gemini-2.5-flash") or "gemini-2.5-flash")[:80],
+        "ai_ollama_url": str(settings.get("ai_ollama_url", "http://localhost:11434") or "http://localhost:11434")[:160],
+        "ai_ollama_model": str(settings.get("ai_ollama_model", "llama3.2") or "llama3.2")[:80],
     }
     path.write_text(json.dumps(cleaned, indent=2), encoding="utf-8")
     return cleaned
+
+
+def set_ai_settings(
+    enabled: bool,
+    provider: str = "gemini",
+    api_key: str = "",
+    model: str = "gemini-2.5-flash",
+    ollama_url: str = "http://localhost:11434",
+    ollama_model: str = "llama3.2",
+) -> dict:
+    settings = load_settings()
+    settings["ai_advisor_enabled"] = bool(enabled)
+    settings["ai_provider"] = provider if provider in ("gemini", "ollama") else "gemini"
+    settings["ai_api_key"] = str(api_key or "").strip()[:256]
+    settings["ai_model"] = str(model or "gemini-2.5-flash").strip()[:80]
+    settings["ai_ollama_url"] = str(ollama_url or "http://localhost:11434").strip()[:160]
+    settings["ai_ollama_model"] = str(ollama_model or "llama3.2").strip()[:80]
+    return save_settings(settings)
 
 
 def get_theme() -> str:
