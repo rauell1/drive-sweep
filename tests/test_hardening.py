@@ -220,8 +220,10 @@ def test_compact_virtual_disk_rejects_linked_path(tmp_path: Path, monkeypatch):
 
 
 def test_escape_html_covers_attribute_quotes():
-    js = (Path(__file__).resolve().parent.parent / "app" / "ui" / "app.js").read_text(encoding="utf-8")
-    assert "'\"': \"&quot;\"" in js and "\"'\": \"&#39;\"" in js
+    frontend_src = Path(__file__).resolve().parent.parent / "frontend" / "src"
+    for tsx in frontend_src.rglob("*.tsx"):
+        content = tsx.read_text(encoding="utf-8")
+        assert "dangerouslySetInnerHTML" not in content, f"Unsafe HTML injection in {tsx.name}"
     html = (Path(__file__).resolve().parent.parent / "app" / "ui" / "index.html").read_text(encoding="utf-8")
     assert "Content-Security-Policy" in html
     csp = html.split("Content-Security-Policy", 1)[1].split("/>", 1)[0]

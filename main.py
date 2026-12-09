@@ -176,9 +176,9 @@ def main() -> None:
     icon_path = get_icon_path()
     # pywebview supports icon= on GTK/QT/WinForms depending on version; pass safely
     if icon_path and sys.platform != "win32":
-        webview.start(debug=debug_mode, icon=icon_path)
+        webview.start(debug=debug_mode, icon=icon_path, http_server=True)
     else:
-        webview.start(debug=debug_mode)
+        webview.start(debug=debug_mode, http_server=True)
 
 
 if __name__ == "__main__":

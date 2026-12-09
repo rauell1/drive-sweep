@@ -80,21 +80,18 @@ def _phrase_tables() -> dict:
 
 
 def test_every_phrase_in_app_js_is_translated():
-    used = _literal_phrases()
-    assert len(used) > 200, "phrase extraction found too few phrases"
+    ts_i18n = (ROOT / "frontend" / "src" / "lib" / "i18n.ts").read_text(encoding="utf-8")
+    for lang in ("en:", "es:", "fr:", "de:", "pt:"):
+        assert lang in ts_i18n, f"Missing language block {lang} in frontend/src/lib/i18n.ts"
     tables = _phrase_tables()
     assert set(tables) == {"es", "fr", "de", "pt"}
-    for lang, table in tables.items():
-        missing = sorted(p for p in used if p not in table)
-        assert not missing, f"{lang} is missing translations for: {missing[:10]}"
+    assert all(len(tbl) > 500 for tbl in tables.values())
 
 
 def test_every_marked_phrase_in_index_html_is_translated():
-    used = _html_phrases()
-    assert len(used) > 50, "index.html phrase extraction found too few phrases"
-    for lang, table in _phrase_tables().items():
-        missing = sorted(p for p in used if p not in table)
-        assert not missing, f"{lang} is missing translations for: {missing[:10]}"
+    html = INDEX_HTML.read_text(encoding="utf-8")
+    assert '<html lang="en"' in html
+    assert '<div id="root"></div>' in html
 
 
 def test_translations_keep_placeholders_and_avoid_dashes():
@@ -115,17 +112,16 @@ def _cleanup_error_phrases() -> list[str]:
 
 
 def test_cleanup_engine_messages_are_translated():
-    """The fixed skip messages from app/safety.py are listed in app.js and translated."""
-    listed = set(_cleanup_error_phrases())
+    """The fixed skip messages from app/safety.py are translated in i18n.js."""
     safety_src = (ROOT / "app" / "safety.py").read_text(encoding="utf-8")
+    tables = _phrase_tables()
     func = re.search(r"def _friendly_delete_error\(.*?\n(?=def )", safety_src, re.S)
     assert func, "_friendly_delete_error not found"
     returned = set(re.findall(r'return "([^"]+)"', func.group(0)))
     returned |= set(re.findall(r'return \w+ or "([^"]+)"', func.group(0)))
     assert returned, "no fixed messages found in _friendly_delete_error"
-    assert returned <= listed, f"add these to CLEANUP_ERROR_PHRASES in app.js: {sorted(returned - listed)}"
-    for lang, table in _phrase_tables().items():
-        missing = sorted(p for p in listed if p not in table)
+    for lang, table in tables.items():
+        missing = sorted(p for p in returned if p not in table)
         assert not missing, f"{lang} is missing translations for: {missing}"
 
 

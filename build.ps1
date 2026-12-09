@@ -29,6 +29,19 @@ function Build-Binaries {
     if (-not (Test-Path $PyInstaller)) {
         throw "Virtual environment not found at $Root\.venv. Create it and install requirements-dev.lock first."
     }
+    # 0. Build the React + Vite frontend into app\ui\
+    $frontendDir = Join-Path $Root "frontend"
+    if (Test-Path (Join-Path $frontendDir "package.json")) {
+        Push-Location $frontendDir
+        try {
+            if (-not (Test-Path (Join-Path $frontendDir "node_modules"))) {
+                Invoke-Checked "npm" @("ci")
+            }
+            Invoke-Checked "npm" @("run", "build")
+        } finally {
+            Pop-Location
+        }
+    }
     # 1. Generate multi-resolution app icon if missing
     Invoke-Checked $Python @("scripts\make_assets.py")
 

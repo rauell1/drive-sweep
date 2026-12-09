@@ -103,6 +103,7 @@ THE SOFTWARE.
 ------------------------------------------------------------------------
 proxy_tools 0.1.0
 License: MIT
+http://github.com/jtushman/proxy_tools
 
 [LICENSE]
 MIT License

@@ -648,6 +648,11 @@
      Placeholders such as {count} are filled in after translation. */
   const PHRASES = {
     es: {
+      "Duplicate download or backup copy": "Descarga duplicada o copia de respaldo",
+      "Multiple versions of the same installer or archive": "Varias versiones del mismo instalador o archivo",
+      "No scanned folder available.": "No hay ninguna carpeta escaneada disponible.",
+      "Same filename pattern across folders": "Mismo patrón de nombre de archivo en varias carpetas",
+      "Scan a drive or folder first before saving a snapshot.": "Escanea primero una unidad o carpeta antes de guardar una instantánea.",
       " Inactive for {age_days} days.": " Inactiva desde hace {age_days} días.",
       "% free": "% libre",
       "(+{count} more)": "(+{count} más)",
@@ -1526,6 +1531,11 @@
       "{used} in use": "{used} en uso",
     },
     fr: {
+      "Duplicate download or backup copy": "Téléchargement en double ou copie de sauvegarde",
+      "Multiple versions of the same installer or archive": "Plusieurs versions du même installateur ou archive",
+      "No scanned folder available.": "Aucun dossier analysé disponible.",
+      "Same filename pattern across folders": "Même modèle de nom de fichier dans plusieurs dossiers",
+      "Scan a drive or folder first before saving a snapshot.": "Analysez d'abord un lecteur ou un dossier avant d'enregistrer un instantané.",
       " Inactive for {age_days} days.": " Inactif depuis {age_days} jours.",
       "% free": "% libre",
       "(+{count} more)": "(+{count} de plus)",
@@ -2404,6 +2414,11 @@
       "{used} in use": "{used} utilisés",
     },
     de: {
+      "Duplicate download or backup copy": "Doppelter Download oder Sicherungskopie",
+      "Multiple versions of the same installer or archive": "Mehrere Versionen desselben Installers oder Archivs",
+      "No scanned folder available.": "Kein gescannter Ordner verfügbar.",
+      "Same filename pattern across folders": "Gleiches Dateinamensmuster in mehreren Ordnern",
+      "Scan a drive or folder first before saving a snapshot.": "Scannen Sie zuerst ein Laufwerk oder einen Ordner, bevor Sie einen Schnappschuss speichern.",
       " Inactive for {age_days} days.": " Seit {age_days} Tagen inaktiv.",
       "% free": "% frei",
       "(+{count} more)": "(+{count} weitere)",
@@ -3282,6 +3297,11 @@
       "{used} in use": "{used} belegt",
     },
     pt: {
+      "Duplicate download or backup copy": "Download duplicado ou cópia de backup",
+      "Multiple versions of the same installer or archive": "Várias versões do mesmo instalador ou arquivo",
+      "No scanned folder available.": "Nenhuma pasta verificada disponível.",
+      "Same filename pattern across folders": "Mesmo padrão de nome de arquivo em várias pastas",
+      "Scan a drive or folder first before saving a snapshot.": "Verifique primeiro uma unidade ou pasta antes de salvar um instantâneo.",
       " Inactive for {age_days} days.": " Inativa há {age_days} dias.",
       "% free": "% livre",
       "(+{count} more)": "(+{count} mais)",
