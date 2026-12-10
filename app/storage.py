@@ -76,6 +76,62 @@ def _clean_custom_presets(raw_list: object) -> list[dict]:
     return cleaned
 
 
+# The AI key is encrypted with Windows DPAPI, so it can only be read by the same Windows user on the
+# same PC. Older settings files hold it as plain text; it is read as is and encrypted on the next save.
+_DPAPI_PREFIX = "dpapi:"
+
+
+def _dpapi(data: bytes, protect: bool) -> bytes | None:
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _Blob(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        buf = ctypes.create_string_buffer(data, len(data))
+        src = _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        out = _Blob()
+        fn = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+        # CRYPTPROTECT_UI_FORBIDDEN (0x1): never show a prompt.
+        if not fn(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(out)):
+            return None
+        try:
+            return ctypes.string_at(out.pbData, out.cbData)
+        finally:
+            kernel32.LocalFree(out.pbData)
+    except Exception:
+        return None
+
+
+def _protect_secret(value: str) -> str:
+    if not value:
+        return ""
+    sealed = _dpapi(value.encode("utf-8"), protect=True)
+    if sealed is None:
+        return value
+    import base64
+
+    return _DPAPI_PREFIX + base64.b64encode(sealed).decode("ascii")
+
+
+def _unprotect_secret(stored: str) -> str:
+    if not stored.startswith(_DPAPI_PREFIX):
+        return stored
+    import base64
+
+    try:
+        opened = _dpapi(base64.b64decode(stored[len(_DPAPI_PREFIX):]), protect=False)
+    except Exception:
+        opened = None
+    # A key sealed for another user or PC cannot be opened; treat it as not set.
+    return opened.decode("utf-8", "replace") if opened is not None else ""
+
+
 def load_settings() -> dict:
     path = _settings_path()
     default = {
@@ -138,7 +194,7 @@ def load_settings() -> dict:
             "ai_provider": str(data.get("ai_provider", "gemini")).strip().lower()
             if str(data.get("ai_provider", "gemini")).strip().lower() in ("gemini", "ollama")
             else "gemini",
-            "ai_api_key": str(data.get("ai_api_key", "") or "")[:256],
+            "ai_api_key": _unprotect_secret(str(data.get("ai_api_key", "") or "")[:4096])[:256],
             "ai_model": str(data.get("ai_model", "gemini-2.5-flash") or "gemini-2.5-flash")[:80],
             "ai_ollama_url": str(data.get("ai_ollama_url", "http://localhost:11434") or "http://localhost:11434")[:160],
             "ai_ollama_model": str(data.get("ai_ollama_model", "llama3.2") or "llama3.2")[:80],
@@ -186,7 +242,8 @@ def save_settings(settings: dict) -> dict:
         "ai_ollama_url": str(settings.get("ai_ollama_url", "http://localhost:11434") or "http://localhost:11434")[:160],
         "ai_ollama_model": str(settings.get("ai_ollama_model", "llama3.2") or "llama3.2")[:80],
     }
-    path.write_text(json.dumps(cleaned, indent=2), encoding="utf-8")
+    on_disk = dict(cleaned, ai_api_key=_protect_secret(cleaned["ai_api_key"]))
+    path.write_text(json.dumps(on_disk, indent=2), encoding="utf-8")
     return cleaned
 
 

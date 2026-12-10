@@ -1102,6 +1102,12 @@ class DriveSweepAPI:
             max_children=max(10, min(200, int(max_children or 80))),
         )
 
+    def get_explorer_items(self, file_limit: int = 1000, folder_limit: int = 400) -> dict:
+        return self.scanner.get_explorer_items(
+            file_limit=max(10, min(5000, int(file_limit or 1000))),
+            folder_limit=max(10, min(2000, int(folder_limit or 400))),
+        )
+
     def get_dev_projects(self, limit: int = 200) -> list[dict]:
         return self.scanner.get_dev_projects(limit=max(1, min(500, int(limit or 200))))
 

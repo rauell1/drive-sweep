@@ -28,6 +28,34 @@ jobs:
       - name: Check locked dependencies for known vulnerabilities
         run: pipx run pip-audit==2.10.1 --requirement requirements-dev.lock --require-hashes --disable-pip --progress-spinner off
 
+  frontend:
+    name: Interface bundle and translations
+    # The built interface in app/ui is committed. This rebuilds it from frontend/ and fails if the
+    # committed files are out of date, then checks that every visible phrase is translated.
+    # Uses the Node.js that ships with the runner, so no extra action is needed.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install locked frontend packages
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Type check
+        working-directory: frontend
+        run: npx tsc --noEmit
+
+      - name: Rebuild and compare with the committed bundle
+        run: |
+          (cd frontend && npm run build)
+          git diff --exit-code --stat app/ui || { echo "::error::app/ui is out of date. Run npm run build in frontend and commit the result."; exit 1; }
+
+      - name: Translation checks
+        run: pipx run pytest==9.2.0 -q tests/test_i18n_phrases.py
+
   test:
     name: Unit tests (Windows)
     runs-on: windows-latest

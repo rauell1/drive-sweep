@@ -1,3 +1,4 @@
+import { L } from "./i18n";
 import type { SafetyTier, StorageCategory } from "../types";
 
 export function formatBytes(bytes: number): string {
@@ -31,14 +32,14 @@ export function formatPercent(part: number, total: number): string {
 }
 
 export function formatDateShort(iso: string): string {
-  if (!iso) return "—";
+  if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
 export function formatDateTime(iso: string): string {
-  if (!iso) return "—";
+  if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleString(undefined, {
@@ -86,49 +87,63 @@ export const CATEGORY_META: Record<
   { label: string; lightFill: string; darkFill: string; stroke: string; swatch: string }
 > = {
   dev: {
-    label: "Dev & Build",
+    get label() {
+      return L("Dev & Build");
+    },
     lightFill: "#3B82F6",
     darkFill: "#2563EB",
     stroke: "#1D4ED8",
     swatch: "#3B82F6",
   },
   cache: {
-    label: "Cache & Temp",
+    get label() {
+      return L("Cache & Temp");
+    },
     lightFill: "#10B981",
     darkFill: "#059669",
     stroke: "#047857",
     swatch: "#10B981",
   },
   archive: {
-    label: "Archives & Images",
+    get label() {
+      return L("Archives & Images");
+    },
     lightFill: "#8B5CF6",
     darkFill: "#7C3AED",
     stroke: "#6D28D9",
     swatch: "#8B5CF6",
   },
   media: {
-    label: "Media & Assets",
+    get label() {
+      return L("Media & Assets");
+    },
     lightFill: "#F59E0B",
     darkFill: "#D97706",
     stroke: "#B45309",
     swatch: "#F59E0B",
   },
   documents: {
-    label: "Data & Docs",
+    get label() {
+      return L("Data & Docs");
+    },
     lightFill: "#06B6D4",
     darkFill: "#0891B2",
     stroke: "#0E7490",
     swatch: "#06B6D4",
   },
   system: {
-    label: "System & Runtime",
+    get label() {
+      return L("System & Runtime");
+    },
     lightFill: "#64748B",
     darkFill: "#475569",
     stroke: "#334155",
     swatch: "#64748B",
   },
   other: {
-    label: "Other Files",
+    get label() {
+      return L("Other Files");
+    },
     lightFill: "#94A3B8",
     darkFill: "#334155",
     stroke: "#475569",
@@ -141,22 +156,34 @@ export const SAFETY_META: Record<
   { label: string; shortLabel: string; lightFill: string; darkFill: string; textClass: string }
 > = {
   safe: {
-    label: "Safe to Clean",
-    shortLabel: "Safe",
+    get label() {
+      return L("Safe to Clean");
+    },
+    get shortLabel() {
+      return L("Safe");
+    },
     lightFill: "#16A34A",
     darkFill: "#15803D",
     textClass: "text-emerald-700 dark:text-emerald-400",
   },
   review: {
-    label: "Review First",
-    shortLabel: "Review",
+    get label() {
+      return L("Review First");
+    },
+    get shortLabel() {
+      return L("Review");
+    },
     lightFill: "#D97706",
     darkFill: "#B45309",
     textClass: "text-amber-700 dark:text-amber-400",
   },
   protected: {
-    label: "Protected System",
-    shortLabel: "Protected",
+    get label() {
+      return L("Protected System");
+    },
+    get shortLabel() {
+      return L("Protected");
+    },
     lightFill: "#DC2626",
     darkFill: "#B91C1C",
     textClass: "text-rose-700 dark:text-rose-400",
@@ -170,7 +197,7 @@ export function ageColor(ageDays: number, isDark: boolean): string {
 }
 
 export function ageBucketLabel(ageDays: number): string {
-  if (ageDays < 30) return "Active (<30d)";
-  if (ageDays < 180) return "Aging (30–180d)";
-  return "Stale (>180d)";
+  if (ageDays < 30) return L("Active (<30d)");
+  if (ageDays < 180) return L("Aging (30 to 180d)");
+  return L("Stale (>180d)");
 }

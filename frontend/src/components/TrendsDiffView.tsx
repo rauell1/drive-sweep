@@ -1,3 +1,4 @@
+import { L } from "../lib/i18n";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Camera,
@@ -145,7 +146,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
             {t(lang, "trendsTitle")}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Track disk usage over time and compare any two saved snapshots for {source.label}.
+            {L("Track disk usage over time and compare any two saved snapshots for {label}.", { label: source.label })}
           </p>
         </div>
 
@@ -161,7 +162,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
             type="text"
             value={customSnapLabel}
             onChange={(e) => setCustomSnapLabel(e.target.value)}
-            placeholder="Optional label (e.g. Pre-Release)"
+            placeholder={L("Optional label (e.g. Pre-Release)")}
             className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 w-52 focus:outline-none focus:border-blue-500"
           />
           <button
@@ -178,7 +179,9 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
       <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-200 dark:border-slate-800">
           <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-            Footprint Timeline ({ordered.length} {ordered.length === 1 ? "snapshot" : "snapshots"})
+            {ordered.length === 1
+              ? L("Footprint timeline (1 snapshot)")
+              : L("Footprint timeline ({count} snapshots)", { count: ordered.length })}
           </span>
           {activePoint && (
             <div className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
@@ -192,7 +195,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
 
         {ordered.length === 0 ? (
           <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
-            No snapshots saved for this source yet. Click &ldquo;Save Snapshot&rdquo; to capture your baseline.
+            {L("No snapshots saved for this source yet. Click \"Save Snapshot\" to capture your baseline.")}
           </div>
         ) : (
           <div className="p-4">
@@ -200,7 +203,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
               viewBox={`0 0 ${chartWidth} ${chartHeight}`}
               className="w-full h-[220px] overflow-visible"
               role="img"
-              aria-label="Storage footprint over time"
+              aria-label={L("Storage footprint over time")}
             >
               <defs>
                 <linearGradient id="dsTrendGrad" x1="0" y1="0" x2="0" y2="1">
@@ -292,7 +295,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40">
           <div className="flex flex-wrap items-center gap-3 text-xs">
             <label className="inline-flex items-center gap-2">
-              <span className="font-medium text-amber-700 dark:text-amber-400">Baseline</span>
+              <span className="font-medium text-amber-700 dark:text-amber-400">{L("Baseline")}</span>
               <select
                 value={baselineId}
                 onChange={(e) => setBaselineId(e.target.value)}
@@ -309,7 +312,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
             <span className="text-slate-400 font-mono">→</span>
 
             <label className="inline-flex items-center gap-2">
-              <span className="font-medium text-blue-700 dark:text-blue-400">Compare</span>
+              <span className="font-medium text-blue-700 dark:text-blue-400">{L("Compare")}</span>
               <select
                 value={targetId}
                 onChange={(e) => setTargetId(e.target.value)}
@@ -354,10 +357,10 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                 type="button"
                 onClick={() => onDeleteSnapshot(baselineSnap.id)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400"
-                title="Delete selected baseline snapshot"
+                title={L("Delete selected baseline snapshot")}
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                Delete Baseline
+                {L("Delete Baseline")}
               </button>
             )}
           </div>
@@ -365,7 +368,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
 
         {!diff ? (
           <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
-            Select two different snapshots (or run a cleanup / save a new snapshot) to compute a path-by-path storage diff.
+            {L("Select two different snapshots (or run a cleanup / save a new snapshot) to compute a path-by-path storage diff.")}
           </div>
         ) : (
           <div>
@@ -373,7 +376,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 border-b border-slate-200 dark:border-slate-800">
               <div className="px-4 py-3">
                 <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Net Footprint Change
+                  {L("Net Footprint Change")}
                 </div>
                 <div
                   className={`mt-1 text-lg font-semibold font-mono tabular-nums inline-flex items-center gap-1.5 ${
@@ -394,7 +397,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
               </div>
               <div className="px-4 py-3">
                 <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  New &amp; Growing Bloat
+                  {L("New & Growing Bloat")}
                 </div>
                 <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-amber-600 dark:text-amber-400">
                   +{formatBytes(diff.totalGrowthBytes)}
@@ -402,7 +405,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
               </div>
               <div className="px-4 py-3">
                 <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Reclaimed / Reduced
+                  {L("Reclaimed / Reduced")}
                 </div>
                 <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
                   -{formatBytes(diff.totalReclaimedBytes)}
@@ -446,7 +449,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Filter changed paths..."
+                  placeholder={L("Filter changed paths...")}
                   className="w-full bg-transparent text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
                 />
               </div>
@@ -481,12 +484,12 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    <th className="py-2 pl-4 pr-2 font-medium">Path</th>
-                    <th className="py-2 px-2 font-medium">Change</th>
-                    <th className="py-2 px-2 font-medium text-right hidden sm:table-cell">Before</th>
-                    <th className="py-2 px-2 font-medium text-right hidden sm:table-cell">After</th>
-                    <th className="py-2 px-2 font-medium text-right">Delta</th>
-                    <th className="py-2 pl-2 pr-4 font-medium text-right">Advisor</th>
+                    <th className="py-2 pl-4 pr-2 font-medium">{L("Path")}</th>
+                    <th className="py-2 px-2 font-medium">{L("Change")}</th>
+                    <th className="py-2 px-2 font-medium text-right hidden sm:table-cell">{L("Before")}</th>
+                    <th className="py-2 px-2 font-medium text-right hidden sm:table-cell">{L("After")}</th>
+                    <th className="py-2 px-2 font-medium text-right">{L("Delta")}</th>
+                    <th className="py-2 pl-2 pr-4 font-medium text-right">{L("Advisor")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-[13px]">
@@ -553,7 +556,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                             })
                           }
                           className="p-1.5 rounded text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40"
-                          title="Ask AI why this grew"
+                          title={L("Ask AI why this grew")}
                         >
                           <Sparkles className="w-3.5 h-3.5" />
                         </button>

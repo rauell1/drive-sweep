@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import stat
 import threading
 import time
@@ -68,6 +69,30 @@ def _category_extensions_map() -> tuple[dict[str, set[str]], set[str]]:
         cat_map[name] = exts
         all_known |= exts
     return cat_map, all_known
+
+_STORAGE_CATEGORY_NAMES = {
+    "Code & Packages": "dev",
+    "Logs, Cache & Temp": "cache",
+    "Media & Video": "media",
+    "Archives & Images": "archive",
+    "Documents & Data": "documents",
+}
+
+
+def _ext_to_storage_category() -> dict[str, str]:
+    cat_exts, _ = _category_extensions_map()
+    out: dict[str, str] = {}
+    for display_cat, exts in cat_exts.items():
+        for ext in exts:
+            out[ext] = _STORAGE_CATEGORY_NAMES.get(display_cat, "other")
+    return out
+
+
+def _storage_safety(risk_level: str, is_protected: bool) -> str:
+    if is_protected or risk_level == "critical":
+        return "protected"
+    return "safe" if risk_level == "safe" else "review"
+
 
 
 def _format_mtime(ts: float) -> tuple[str, int]:
@@ -1371,6 +1396,67 @@ class DriveScanner:
                 "tree": build_node(target, 0),
             }
 
+    def get_explorer_items(self, file_limit: int = 1000, folder_limit: int = 400) -> dict:
+        """Largest files and rebuildable cache folders across the WHOLE scan, in the same shape
+        as get_storage_tree nodes. The map only keeps the biggest items four levels deep, so
+        Explorer & Bloat reads its lists from here to find big files wherever they are."""
+        import heapq
+
+        ext_to_cat = _ext_to_storage_category()
+        with self._lock:
+            if not self.root_path:
+                return {"files": [], "bloatDirs": []}
+            top_files: list[tuple[int, str, str, float, str, bool, bool]] = []
+            bloat_nodes: list = []
+            for dpath, node in self._nodes.items():
+                if node.is_dev_bloat and node.total_size > 0:
+                    # list only the outermost cache, not caches nested inside it
+                    anc = self._nodes.get(node.parent_path or "")
+                    while anc is not None and not anc.is_dev_bloat:
+                        anc = self._nodes.get(anc.parent_path or "")
+                    if anc is None:
+                        bloat_nodes.append(node)
+                for fname, fsize, fmtime, ext in node.files:
+                    if fsize <= 0:
+                        continue
+                    item = (fsize, dpath, fname, fmtime, ext, node.is_protected, node.is_dev_bloat)
+                    if len(top_files) < file_limit:
+                        heapq.heappush(top_files, item)
+                    elif fsize > top_files[0][0]:
+                        heapq.heapreplace(top_files, item)
+            bloat_nodes.sort(key=lambda n: n.total_size, reverse=True)
+            bloat_nodes = bloat_nodes[:folder_limit]
+            bloat_rows = [
+                (n.path, n.name, n.total_size, n.total_file_count, n.latest_mtime, n.is_protected)
+                for n in bloat_nodes
+            ]
+
+        files_out = []
+        for fsize, dpath, fname, fmtime, ext, d_prot, d_dev in sorted(top_files, reverse=True):
+            fpath = os.path.join(dpath, fname)
+            fm_str, f_age = _format_mtime(fmtime)
+            f_prot = d_prot or is_os_protected_path(fpath)
+            f_risk = classify_path_risk(fpath, is_dir=False, age_days=f_age)
+            files_out.append({
+                "id": fpath, "name": fname, "path": fpath, "kind": "file", "size": fsize,
+                "itemCount": 1, "modifiedAt": fm_str, "ageDays": f_age, "ext": ext,
+                "category": "system" if f_prot else ("dev" if d_dev else ext_to_cat.get(ext, "other")),
+                "safety": _storage_safety(f_risk["risk_level"], f_prot),
+                "riskReason": f_risk["risk_reason"], "isDevBloat": False,
+            })
+        dirs_out = []
+        for path, name, size, count, mtime, prot in bloat_rows:
+            m_str, age = _format_mtime(mtime)
+            risk = classify_path_risk(path, is_dir=True, age_days=age, is_dev_bloat=True)
+            dirs_out.append({
+                "id": path, "name": name or path, "path": path, "kind": "dir", "size": size,
+                "itemCount": count, "modifiedAt": m_str, "ageDays": age, "ext": "",
+                "category": "system" if prot else "dev",
+                "safety": _storage_safety(risk["risk_level"], prot),
+                "riskReason": risk["risk_reason"], "isDevBloat": True,
+            })
+        return {"files": files_out, "bloatDirs": dirs_out}
+
     def get_dev_projects(self, limit: int = 200) -> list[dict]:
         """Group coding projects across the entire indexed drive with rebuildable caches and idle age."""
         cache_hints: dict[str, tuple[str, str]] = {
@@ -1500,102 +1586,144 @@ class DriveScanner:
         return projects[:limit]
 
     def get_fuzzy_duplicates(self, min_size_mb: float = 1.0, limit: int = 120) -> list[dict]:
-        """Find near-duplicate files by normalized filename (browser copies, _backup, versioned installers)."""
-        import re
+        """Find likely copies of the same file by name: browser copies ("setup (1).exe"),
+        backups ("report_backup.pdf") and several versions of one installer ("tool_v2.1.exe").
 
+        Files that merely share a name are only grouped when they are also the same size, so
+        two different files called ``data.bin`` in different apps are never offered for cleanup.
+        Files inside rebuildable caches (node_modules, .venv and so on) are left out.
+        """
         min_bytes = max(1, int(min_size_mb * 1024 * 1024))
-        buckets: dict[str, dict] = {}
-
-        re_copy_paren = re.compile(r"\s*\(\d+\)\s*$")
-        re_backup = re.compile(r"[\s._-]+(copy|backup|bak|archive|old|duplicate)(\s*\d*)?$", re.I)
-        re_ver = re.compile(r"([\s._-]?v\d+(?:\.\d+)*)$", re.I)
-        re_sep = re.compile(r"[\s._-]+")
-
-        def normalize_key(name: str) -> tuple[str, str, str] | None:
-            dot = name.rfind(".")
-            if dot <= 0:
-                return None
-            stem = name[:dot]
-            ext = name[dot:].lower()
-            cleaned = stem.lower()
-            tag = "Original"
-            if re_copy_paren.search(cleaned):
-                cleaned = re_copy_paren.sub("", cleaned)
-                tag = "Copy suffix"
-            if re_backup.search(cleaned):
-                cleaned = re_backup.sub("", cleaned)
-                tag = "Backup / Copy"
-            ver_m = re_ver.search(cleaned)
-            if ver_m:
-                cleaned = cleaned[: len(cleaned) - len(ver_m.group(1))]
-                tag = ver_m.group(1).lstrip(" ._-").upper()
-            cleaned = re_sep.sub(" ", cleaned.rstrip(" ._-")).strip()
-            if len(cleaned) < 3:
-                return None
-            return f"{cleaned}|{ext}", ext, tag
-
+        # Copy the candidate list under the lock, then work without holding it, so a slow
+        # search never stalls the map or other scans.
+        candidates: list[tuple[str, str, int, float]] = []
         with self._lock:
             for dpath, node in self._nodes.items():
                 if node.is_protected or node.is_dev_bloat:
                     continue
                 for fname, fsize, fmtime, _ext in node.files:
-                    if fsize < min_bytes:
-                        continue
-                    parsed = normalize_key(fname)
-                    if not parsed:
-                        continue
-                    key, ext, tag = parsed
-                    fpath = os.path.join(dpath, fname)
-                    if is_os_protected_path(fpath):
-                        continue
-                    mtime_str, age_days = _format_mtime(fmtime)
-                    risk = classify_path_risk(fpath, is_dir=False, age_days=age_days)
-                    safety = "protected" if risk["risk_level"] == "critical" else ("safe" if risk["risk_level"] == "safe" else "review")
-                    entry = {
-                        "path": fpath,
-                        "name": fname,
-                        "sizeBytes": fsize,
-                        "ageDays": age_days,
-                        "modifiedAt": mtime_str,
-                        "safety": safety,
-                        "matchTag": tag,
-                    }
-                    b = buckets.get(key)
-                    if b:
-                        b["entries"].append(entry)
-                    else:
-                        buckets[key] = {
-                            "baseLabel": key.split("|", 1)[0],
-                            "ext": ext,
-                            "entries": [entry],
-                        }
+                    if fsize >= min_bytes:
+                        candidates.append((dpath, fname, fsize, fmtime))
+        return group_fuzzy_duplicates(candidates, limit=limit)
 
-        groups: list[dict] = []
-        for key, b in buckets.items():
-            if len(b["entries"]) < 2:
+
+_RE_COPY_PAREN = re.compile(r"\s*\(\d+\)\s*$")
+_RE_BACKUP = re.compile(r"[\s._-]+(copy|backup|bak|archive|old|duplicate)(\s*\d*)?$", re.I)
+_RE_VERSION = re.compile(r"([\s._-]?v\d+(?:\.\d+)*)$", re.I)
+_RE_SEP = re.compile(r"[\s._-]+")
+_COPY_TAGS = ("Copy suffix", "Backup / Copy")
+
+
+def fuzzy_name_key(name: str) -> tuple[str, str, str] | None:
+    """(group key, extension, tag) for a file name, or None when the name is too short."""
+    dot = name.rfind(".")
+    if dot <= 0:
+        return None
+    ext = name[dot:].lower()
+    cleaned = name[:dot].lower()
+    tag = "Original"
+    if _RE_COPY_PAREN.search(cleaned):
+        cleaned = _RE_COPY_PAREN.sub("", cleaned)
+        tag = "Copy suffix"
+    if _RE_BACKUP.search(cleaned):
+        cleaned = _RE_BACKUP.sub("", cleaned)
+        tag = "Backup / Copy"
+    ver = _RE_VERSION.search(cleaned)
+    if ver:
+        cleaned = cleaned[: len(cleaned) - len(ver.group(1))]
+        tag = ver.group(1).lstrip(" ._-").upper()
+    cleaned = _RE_SEP.sub(" ", cleaned.rstrip(" ._-")).strip()
+    if len(cleaned) < 3:
+        return None
+    return f"{cleaned}|{ext}", ext, tag
+
+
+def _is_version_tag(tag: str) -> bool:
+    return len(tag) > 1 and tag[0] == "V" and tag[1].isdigit()
+
+
+def _in_dev_cache(path: str) -> bool:
+    return any(part.lower() in DEV_BLOAT_NAMES for part in re.split(r"[\\/]", path))
+
+
+def group_fuzzy_duplicates(candidates, limit: int = 120) -> list[dict]:
+    """Group (folder, name, size, mtime) tuples into likely copies. See get_fuzzy_duplicates."""
+    buckets: dict[str, list[dict]] = {}
+    labels: dict[str, tuple[str, str]] = {}
+    for dpath, fname, fsize, fmtime in candidates:
+        parsed = fuzzy_name_key(fname)
+        if not parsed:
+            continue
+        key, ext, tag = parsed
+        buckets.setdefault(key, []).append(
+            {"dir": dpath, "name": fname, "sizeBytes": int(fsize), "mtime": fmtime, "matchTag": tag}
+        )
+        labels[key] = (key.split("|", 1)[0], ext)
+
+    # Split each name bucket into real groups.
+    raw_groups: list[tuple[str, str, list[dict]]] = []
+    for key, entries in buckets.items():
+        if len(entries) < 2:
+            continue
+        versions = [e for e in entries if _is_version_tag(e["matchTag"])]
+        if len({e["matchTag"] for e in versions}) >= 2:
+            # Several versions of one installer or archive: sizes differ by nature.
+            raw_groups.append((key, "Multiple versions of the same installer or archive", versions))
+        # Everything else must also match in size to count as a copy.
+        by_size: dict[int, list[dict]] = {}
+        for e in entries:
+            if not _is_version_tag(e["matchTag"]):
+                by_size.setdefault(e["sizeBytes"], []).append(e)
+        for size, same in by_size.items():
+            if len(same) < 2:
                 continue
-            ordered = sorted(b["entries"], key=lambda e: (e["ageDays"], len(e["name"])))
-            reclaimable = sum(e["sizeBytes"] for e in ordered[1:])
-            has_ver = any(e["matchTag"].startswith("V") and len(e["matchTag"]) > 1 and e["matchTag"][1].isdigit() for e in ordered)
-            has_copy = any(e["matchTag"] in ("Copy suffix", "Backup / Copy") for e in ordered)
-            reason = (
-                "Multiple versions of the same installer or archive"
-                if has_ver
-                else ("Duplicate download or backup copy" if has_copy else "Same filename pattern across folders")
-            )
-            items = []
-            for idx, e in enumerate(ordered):
-                items.append({**e, "keepRecommended": idx == 0, "excluded": False})
-            groups.append(
+            has_copy = any(e["matchTag"] in _COPY_TAGS for e in same)
+            reason = "Duplicate download or backup copy" if has_copy else "Same name and size in different folders"
+            raw_groups.append((f"{key}|{size}", reason, same))
+
+    groups: list[dict] = []
+    for gid, reason, entries in raw_groups:
+        items = []
+        for e in entries:
+            fpath = os.path.join(e["dir"], e["name"])
+            if _in_dev_cache(fpath) or is_os_protected_path(fpath):
+                continue
+            mtime_str, age_days = _format_mtime(e["mtime"])
+            items.append({**e, "path": fpath, "ageDays": age_days, "modifiedAt": mtime_str})
+        if len(items) < 2:
+            continue
+        if reason.startswith("Multiple versions"):
+            items.sort(key=lambda e: (e["ageDays"], e["name"]))  # keep the newest version
+        else:
+            # keep the original: a name without a copy marker, then the oldest file
+            items.sort(key=lambda e: (e["matchTag"] in _COPY_TAGS, -e["ageDays"], len(e["name"])))
+        out = []
+        for idx, e in enumerate(items):
+            risk = classify_path_risk(e["path"], is_dir=False, age_days=e["ageDays"])
+            safety = "protected" if risk["risk_level"] == "critical" else ("safe" if risk["risk_level"] == "safe" else "review")
+            out.append(
                 {
-                    "id": key,
-                    "baseLabel": b["baseLabel"],
-                    "ext": b["ext"],
-                    "reason": reason,
-                    "reclaimableBytes": reclaimable,
-                    "items": items,
+                    "path": e["path"],
+                    "name": e["name"],
+                    "sizeBytes": e["sizeBytes"],
+                    "ageDays": e["ageDays"],
+                    "modifiedAt": e["modifiedAt"],
+                    "safety": safety,
+                    "matchTag": e["matchTag"],
+                    "keepRecommended": idx == 0,
+                    "excluded": False,
                 }
             )
-
-        groups.sort(key=lambda g: g["reclaimableBytes"], reverse=True)
-        return groups[:limit]
+        base, ext = labels[gid.split("|")[0] + "|" + gid.split("|")[1]]
+        groups.append(
+            {
+                "id": gid,
+                "baseLabel": base,
+                "ext": ext,
+                "reason": reason,
+                "reclaimableBytes": sum(e["sizeBytes"] for e in out[1:]),
+                "items": out,
+            }
+        )
+    groups.sort(key=lambda g: g["reclaimableBytes"], reverse=True)
+    return groups[: max(1, int(limit))]

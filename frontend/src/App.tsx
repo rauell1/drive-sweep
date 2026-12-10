@@ -43,7 +43,7 @@ import type {
   WorkspaceTab,
 } from "./types";
 import { formatBytes, formatNumber, isPathExcluded, normPath } from "./lib/format";
-import { t } from "./lib/i18n";
+import { L, setPhraseLanguage, t } from "./lib/i18n";
 import { detectDevProjects, type DetectedProject } from "./lib/projectDetector";
 import type { FuzzyDuplicateGroup } from "./lib/fuzzyDuplicates";
 import {
@@ -52,6 +52,7 @@ import {
   fetchAiCache,
   fetchAppInfo,
   fetchDevProjects,
+  fetchExplorerItems,
   fetchFuzzyDuplicates,
   fetchQuickCleanPresets,
   fetchSnapshots,
@@ -79,6 +80,8 @@ import {
 } from "./components/SafetyAuditViews";
 import { AiAdvisorDrawer } from "./components/AiAdvisorDrawer";
 import { CleanupPreviewDrawer } from "./components/CleanupPreviewDrawer";
+import { ConfirmDialog, type ConfirmRequest } from "./components/Modal";
+import { FirstRunNotice } from "./components/FirstRunNotice";
 import { CommandPalette } from "./components/CommandPalette";
 import { BatchAiPlanDrawer } from "./components/BatchAiPlanDrawer";
 
@@ -206,7 +209,7 @@ function normalizeSourceId(rootPath: string): string {
 }
 
 export function App() {
-  const [appVersion, setAppVersion] = useState("0.9.1");
+  const [appVersion, setAppVersion] = useState("0.9.2");
   const [isAdmin, setIsAdmin] = useState(false);
   const [dataDir, setDataDir] = useState("");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState(false);
@@ -248,16 +251,17 @@ export function App() {
   const [source, setSource] = useState<ActiveSource>({
     kind: "local",
     id: "drive:c",
-    label: "This PC",
-    subtitle: "Select a drive or folder to map disk usage",
+    label: L("This PC"),
+    subtitle: L("Select a drive or folder to map disk usage"),
     writableLocal: true,
     scannedAt: new Date().toISOString(),
   });
 
   const [tree, setTree] = useState<StorageNode>(EMPTY_TREE);
   const [zoomNodeId, setZoomNodeId] = useState<string>(EMPTY_TREE.id);
-  const [nativeProjects, setNativeProjects] = useState<DetectedProject[]>([]);
-  const [nativeFuzzyGroups, setNativeFuzzyGroups] = useState<FuzzyDuplicateGroup[]>([]);
+  const [nativeProjects, setNativeProjects] = useState<DetectedProject[] | null>(null);
+  const [nativeExplorer, setNativeExplorer] = useState<{ files: StorageNode[]; bloatDirs: StorageNode[] } | null>(null);
+  const [nativeFuzzyGroups, setNativeFuzzyGroups] = useState<FuzzyDuplicateGroup[] | null>(null);
 
   const [presets, setPresets] = useState<QuickCleanItem[]>([]);
   const [presetsLoading, setPresetsLoading] = useState(true);
@@ -309,6 +313,21 @@ export function App() {
   const [stagedMap, setStagedMap] = useState<Record<string, CleanupTarget>>({});
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
+  // Confirmation dialog: askConfirm resolves true only when the user picks the main action.
+  const [confirmState, setConfirmState] = useState<{ request: ConfirmRequest; resolve: (ok: boolean) => void } | null>(null);
+  const askConfirm = useCallback(
+    (request: ConfirmRequest) => new Promise<boolean>((resolve) => setConfirmState({ request, resolve })),
+    []
+  );
+  const answerConfirm = useCallback(
+    (ok: boolean) => {
+      confirmState?.resolve(ok);
+      setConfirmState(null);
+    },
+    [confirmState]
+  );
+  const [firstRunOpen, setFirstRunOpen] = useState(false);
+
   const pushToast = useCallback(
     (tone: ToastMessage["tone"], title: string, detail?: string) => {
       const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -319,6 +338,11 @@ export function App() {
     },
     []
   );
+
+  // Phrases are looked up while rendering, so switch the phrase table before children render.
+  if (typeof window !== "undefined" && window.DriveSweepI18n?.getLanguage() !== settings.language) {
+    setPhraseLanguage(settings.language);
+  }
 
   // Sync theme & language to document root
   useEffect(() => {
@@ -378,13 +402,23 @@ export function App() {
     } catch (err) {
       pushToast(
         "error",
-        "Could not scan Quick Clean targets",
+        L("Could not scan Quick Clean targets"),
         err instanceof Error ? err.message : String(err)
       );
     } finally {
       setPresetsLoading(false);
     }
   }, [pushToast]);
+
+  // Memory alone is cheap, so it is read at startup (for the sidebar figure) and every 10 seconds
+  // on System & RAM. Startup programs and the Windows folder sizes are read only when needed.
+  const loadMemoryOnly = useCallback(async () => {
+    try {
+      setMemory(await callNative<MemoryStatus>("get_memory_status"));
+    } catch {
+      // the next refresh tries again
+    }
+  }, []);
 
   const loadSystemTelemetry = useCallback(async () => {
     setSystemLoading(true);
@@ -396,7 +430,7 @@ export function App() {
     } catch (err) {
       pushToast(
         "error",
-        "Unable to load System Telemetry",
+        L("Unable to load System Telemetry"),
         err instanceof Error ? err.message : String(err)
       );
     } finally {
@@ -406,24 +440,32 @@ export function App() {
 
   const loadScannedTree = useCallback(
     async (rootPath: string, autoSnapshot = false) => {
-      const [treeRes, projList, fuzzyList] = await Promise.all([
-        fetchStorageTree(null, 4, 80),
-        fetchDevProjects().catch(() => [] as DetectedProject[]),
-        fetchFuzzyDuplicates(1).catch(() => [] as FuzzyDuplicateGroup[]),
-      ]);
+      // Show the map as soon as the tree is ready. Dev projects and similar-name copies are
+      // filled in afterwards, so a slow search never holds the map back.
+      const treeRes = await fetchStorageTree(null, 4, 80);
       if (treeRes.tree) {
         const sid = normalizeSourceId(rootPath);
         const engineLabel = treeRes.scan_engine || "Standard";
         setTree(treeRes.tree);
         setZoomNodeId(treeRes.tree.id);
-        setNativeProjects(projList);
-        setNativeFuzzyGroups(fuzzyList);
+        setNativeProjects(null);
+        setNativeFuzzyGroups(null);
+        setNativeExplorer(null);
+        fetchExplorerItems()
+          .then(setNativeExplorer)
+          .catch(() => setNativeExplorer(null));
+        fetchDevProjects()
+          .then(setNativeProjects)
+          .catch(() => setNativeProjects([]));
+        fetchFuzzyDuplicates(1)
+          .then(setNativeFuzzyGroups)
+          .catch(() => setNativeFuzzyGroups([]));
         setActiveRootPath(rootPath);
         setSource({
           kind: "local",
           id: sid,
           label: rootPath,
-          subtitle: `${engineLabel} · ${formatNumber(treeRes.tree.itemCount)} files`,
+          subtitle: L("{engineLabel} · {itemCount} files", { engineLabel: engineLabel, itemCount: formatNumber(treeRes.tree.itemCount) }),
           writableLocal: true,
           scannedAt: new Date().toISOString(),
         });
@@ -444,8 +486,8 @@ export function App() {
   const startNativeDriveScan = useCallback(
     async (targetPath: string, force = false) => {
       if (!targetPath) return;
-      if (scanPollRef.current) {
-        window.clearInterval(scanPollRef.current);
+      if (scanPollRef.current !== null) {
+        window.clearTimeout(scanPollRef.current);
         scanPollRef.current = null;
       }
       setScanProgress({
@@ -479,8 +521,8 @@ export function App() {
             return;
           }
 
-          if (scanPollRef.current) {
-            window.clearInterval(scanPollRef.current);
+          if (scanPollRef.current !== null) {
+            window.clearTimeout(scanPollRef.current);
             scanPollRef.current = null;
           }
           setScanProgress(null);
@@ -490,18 +532,24 @@ export function App() {
             setActiveTab("overview");
             pushToast(
               "success",
-              `Scanned ${targetPath}`,
-              `${formatNumber(st.files_scanned || 0)} files · ${formatBytes(st.bytes_scanned || 0)}`
+              L("Scanned {targetPath}", { targetPath: targetPath }),
+              L("{files} files, {size}", { files: formatNumber(st.files_scanned || 0), size: formatBytes(st.bytes_scanned || 0) })
             );
           } else if (st.status === "error") {
-            pushToast("error", "Drive scan failed", st.error_message || "Unknown error");
+            pushToast("error", L("Drive scan failed"), st.error_message || L("Unknown error"));
           }
         };
-        await poll();
-        scanPollRef.current = window.setInterval(poll, 250);
+        // Poll one request at a time: the next check starts only after the last one answered,
+        // so slow answers never pile up while a big drive is being read.
+        const loop = async () => {
+          await poll();
+          if (scanPollRef.current !== null) scanPollRef.current = window.setTimeout(loop, 300);
+        };
+        scanPollRef.current = 0;
+        await loop();
       } catch (err) {
         setScanProgress(null);
-        pushToast("error", "Unable to start scan", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Unable to start scan"), err instanceof Error ? err.message : String(err));
       }
     },
     [loadScannedTree, pushToast]
@@ -513,8 +561,8 @@ export function App() {
     } catch {
       // ignore
     }
-    if (scanPollRef.current) {
-      window.clearInterval(scanPollRef.current);
+    if (scanPollRef.current !== null) {
+      window.clearTimeout(scanPollRef.current);
       scanPollRef.current = null;
     }
     setScanProgress(null);
@@ -527,7 +575,7 @@ export function App() {
         await startNativeDriveScan(picked, true);
       }
     } catch (err) {
-      pushToast("error", "Folder picker failed", err instanceof Error ? err.message : String(err));
+      pushToast("error", L("Folder picker failed"), err instanceof Error ? err.message : String(err));
     }
   }, [startNativeDriveScan, pushToast]);
 
@@ -542,7 +590,7 @@ export function App() {
           fetchAiCache().catch(() => ({} as Record<string, AiAdviceRecord>)),
         ]);
         if (!mounted) return;
-        setAppVersion(info.version || "0.8.7");
+        setAppVersion(info.version || "");
         setIsAdmin(Boolean(info.is_admin));
         setDataDir(info.data_dir || "");
         setAutoCheckUpdates(Boolean(info.auto_check_updates));
@@ -573,34 +621,34 @@ export function App() {
         });
         setSnapshots(snaps);
         setAiCache(cache);
+        if (!info.disclaimer_accepted) setFirstRunOpen(true);
       } catch (err) {
         pushToast(
           "error",
-          "Could not initialize DriveSweep",
+          L("Could not initialize DriveSweep"),
           err instanceof Error ? err.message : String(err)
         );
       }
 
       loadPresets();
-      loadSystemTelemetry();
+      loadMemoryOnly();
       refreshHistoryAndUndo();
     })();
 
     return () => {
       mounted = false;
-      if (scanPollRef.current) window.clearInterval(scanPollRef.current);
+      if (scanPollRef.current !== null) window.clearTimeout(scanPollRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auto-refresh RAM telemetry every 10s while System & RAM tab is active
+  // System & RAM: read everything when the page opens, then refresh memory every 10 seconds.
   useEffect(() => {
     if (activeTab !== "system") return;
-    const id = window.setInterval(() => {
-      loadSystemTelemetry();
-    }, 10000);
+    loadSystemTelemetry();
+    const id = window.setInterval(loadMemoryOnly, 10000);
     return () => window.clearInterval(id);
-  }, [activeTab, loadSystemTelemetry]);
+  }, [activeTab, loadSystemTelemetry, loadMemoryOnly]);
 
   // Derived breadcrumbs & zoomed node
   const breadcrumbs = useMemo(() => {
@@ -628,7 +676,7 @@ export function App() {
   );
 
   const detectedProjectsCount = useMemo(
-    () => (nativeProjects.length > 0 ? nativeProjects.length : tree.id === "empty" ? 0 : detectDevProjects(tree).length),
+    () => (nativeProjects ? nativeProjects.length : tree.id === "empty" ? 0 : detectDevProjects(tree).length),
     [nativeProjects, tree]
   );
 
@@ -676,8 +724,10 @@ export function App() {
       const bytes = eligible.reduce((acc, item) => acc + item.sizeBytes, 0);
       pushToast(
         "info",
-        `Staged ${eligible.length} ${eligible.length === 1 ? "item" : "items"} in What-If Preview`,
-        `${formatBytes(bytes)} projected savings`
+        eligible.length === 1
+          ? L("Added 1 item to the What-If Preview")
+          : L("Added {count} items to the What-If Preview", { count: eligible.length }),
+        L("{bytes} projected savings", { bytes: formatBytes(bytes) })
       );
     },
     [exclusions, pushToast]
@@ -711,9 +761,9 @@ export function App() {
       try {
         const updated = await callNative<string[]>(exists ? "remove_exclusion" : "add_exclusion", rawPath);
         setExclusions(updated);
-        pushToast("info", exists ? "Removed from Always Keep" : "Protected in Always Keep", rawPath);
+        pushToast("info", exists ? L("Removed from Always Keep") : L("Protected in Always Keep"), rawPath);
       } catch (err) {
-        pushToast("error", "Could not update exclusion", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Could not update exclusion"), err instanceof Error ? err.message : String(err));
       }
     },
     [exclusions, pushToast]
@@ -724,9 +774,9 @@ export function App() {
       try {
         const updated = await callNative<string[]>("add_exclusion", rawPath);
         setExclusions(updated);
-        pushToast("success", "Path protected in Always Keep", rawPath);
+        pushToast("success", L("Path protected in Always Keep"), rawPath);
       } catch (err) {
-        pushToast("error", "Could not add exclusion", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Could not add exclusion"), err instanceof Error ? err.message : String(err));
       }
     },
     [pushToast]
@@ -737,9 +787,9 @@ export function App() {
       try {
         const updated = await callNative<string[]>("remove_exclusion", rawPath);
         setExclusions(updated);
-        pushToast("info", "Removed exclusion", rawPath);
+        pushToast("info", L("Removed exclusion"), rawPath);
       } catch (err) {
-        pushToast("error", "Could not remove exclusion", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Could not remove exclusion"), err instanceof Error ? err.message : String(err));
       }
     },
     [pushToast]
@@ -756,7 +806,7 @@ export function App() {
           contentsOnly
         );
         if (!res.ok) {
-          pushToast("error", "Could not add custom folder", res.error || "Path blocked or invalid.");
+          pushToast("error", L("Could not add custom folder"), res.error || L("Path blocked or invalid."));
           return;
         }
         if (res.custom_presets) {
@@ -770,10 +820,10 @@ export function App() {
             }))
           );
         }
-        pushToast("success", "Custom folder saved", path);
+        pushToast("success", L("Custom folder saved"), path);
         loadPresets();
       } catch (err) {
-        pushToast("error", "Could not add custom folder", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Could not add custom folder"), err instanceof Error ? err.message : String(err));
       }
     },
     [loadPresets, pushToast]
@@ -797,10 +847,10 @@ export function App() {
             }))
           );
         }
-        pushToast("info", "Custom folder removed");
+        pushToast("info", L("Custom folder removed"));
         loadPresets();
       } catch (err) {
-        pushToast("error", "Could not remove custom folder", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Could not remove custom folder"), err instanceof Error ? err.message : String(err));
       }
     },
     [loadPresets, pushToast]
@@ -811,13 +861,13 @@ export function App() {
     async (customLabel?: string) => {
       const res = await saveNativeSnapshot(customLabel || "");
       if (!res.ok || !res.snapshot) {
-        pushToast("warning", "Snapshot not saved", res.error || "Scan a drive first.");
+        pushToast("warning", L("Snapshot not saved"), res.error || L("Scan a drive first."));
         return;
       }
       if (res.snapshots) setSnapshots(res.snapshots);
       pushToast(
         "success",
-        "Snapshot saved",
+        L("Snapshot saved"),
         `${res.snapshot.label} (${formatBytes(res.snapshot.totalBytes)})`
       );
     },
@@ -828,7 +878,7 @@ export function App() {
     async (id: string) => {
       const res = await deleteNativeSnapshot(id);
       if (res.snapshots) setSnapshots(res.snapshots);
-      pushToast("info", "Snapshot deleted");
+      pushToast("info", L("Snapshot deleted"));
     },
     [pushToast]
   );
@@ -837,7 +887,7 @@ export function App() {
   const handleScanDuplicates = useCallback(
     async (minSizeKb: number) => {
       if (tree.id === "empty") {
-        pushToast("warning", "Scan a drive first", "Pick a drive or folder in the sidebar before scanning for duplicates.");
+        pushToast("warning", L("Scan a drive first"), L("Pick a drive or folder in the sidebar before scanning for duplicates."));
         return;
       }
       setDuplicatesScanning(true);
@@ -897,16 +947,18 @@ export function App() {
             setDuplicates(mapped);
             pushToast(
               "info",
-              "SHA-256 duplicate scan complete",
-              `${mapped.length} exact duplicate ${mapped.length === 1 ? "group" : "groups"} found`
+              L("SHA-256 duplicate scan complete"),
+              mapped.length === 1
+                ? L("1 group of exact duplicates found")
+                : L("{count} groups of exact duplicates found", { count: mapped.length })
             );
           } else if (st.status === "error") {
-            pushToast("error", "Duplicate scan failed", st.error || "Unknown error");
+            pushToast("error", L("Duplicate scan failed"), st.error || L("Unknown error"));
           }
           break;
         }
       } catch (err) {
-        pushToast("error", "Duplicate scan failed", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Duplicate scan failed"), err instanceof Error ? err.message : String(err));
       } finally {
         setDuplicatesScanning(false);
         setDuplicatesProgress(null);
@@ -948,8 +1000,10 @@ export function App() {
             const deletedCount = st.result?.deleted_count ?? st.done ?? 0;
             pushToast(
               "success",
-              `Reclaimed ${formatBytes(freed)}`,
-              `${deletedCount} items ${mode === "recycle" ? "moved to Recycle Bin" : "deleted permanently"}`
+              L("Reclaimed {freed}", { freed: formatBytes(freed) }),
+              mode === "recycle"
+                ? L("{count} items moved to the Recycle Bin", { count: deletedCount })
+                : L("{count} items deleted permanently", { count: deletedCount })
             );
             setCleanupQueue(null);
             setStagedMap({});
@@ -961,12 +1015,12 @@ export function App() {
               activeRootPath ? loadScannedTree(activeRootPath, true) : Promise.resolve(),
             ]);
           } else if (st.status === "error") {
-            pushToast("error", "Cleanup failed", st.error || "Unknown error");
+            pushToast("error", L("Cleanup failed"), st.error || L("Unknown error"));
           }
           break;
         }
       } catch (err) {
-        pushToast("error", "Cleanup failed", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Cleanup failed"), err instanceof Error ? err.message : String(err));
       } finally {
         setCleanupExecuting(false);
         setCleanupProgressText("");
@@ -977,6 +1031,19 @@ export function App() {
 
   const handleUndoCleanup = useCallback(
     async (timestamp: string) => {
+      const info = undoCandidates[timestamp];
+      const when = new Date(timestamp).toLocaleString(settings.language);
+      const count = info?.item_count ?? 0;
+      const size = info?.size_human ?? "";
+      const ok = await askConfirm({
+        title: L("Undo this cleanup?"),
+        body:
+          count === 1
+            ? L("This puts the 1 item ({size}) from the cleanup of {date} back where it was. If a file with the same name exists again, the old copy stays in the Recycle Bin.", { size, date: when })
+            : L("This puts the {count} items ({size}) from the cleanup of {date} back where they were. If a file with the same name exists again, the old copy stays in the Recycle Bin.", { count: count.toLocaleString(settings.language), size, date: when }),
+        confirmLabel: L("Undo Cleanup"),
+      });
+      if (!ok) return;
       try {
         const res = await callNative<{ ok: boolean; restored_count?: number; error?: string }>(
           "undo_last_cleanup",
@@ -984,21 +1051,40 @@ export function App() {
           timestamp
         );
         if (!res.ok) {
-          pushToast("warning", "Unable to undo cleanup", res.error || "Items may no longer be in Recycle Bin.");
+          pushToast("warning", L("Unable to undo cleanup"), res.error || L("Items may no longer be in Recycle Bin."));
           return;
         }
-        pushToast("success", "Restored from Recycle Bin", `${res.restored_count || 0} items restored.`);
+        pushToast("success", L("Restored from Recycle Bin"), L("{count} items restored.", { count: res.restored_count || 0 }));
         await Promise.all([loadPresets(), refreshHistoryAndUndo()]);
       } catch (err) {
-        pushToast("error", "Undo failed", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Undo failed"), err instanceof Error ? err.message : String(err));
       }
     },
     [loadPresets, pushToast, refreshHistoryAndUndo]
   );
 
+  const handleOpenInExplorer = useCallback(
+    async (path: string) => {
+      try {
+        const res = await callNative<{ ok: boolean; error?: string }>("open_in_explorer", path);
+        if (!res.ok) pushToast("warning", L("Could not open the folder"), res.error);
+      } catch (err) {
+        pushToast("error", L("Could not open the folder"), err instanceof Error ? err.message : String(err));
+      }
+    },
+    [pushToast]
+  );
+
   // System & RAM handlers
   const handleCloseApp = useCallback(
     async (processName: string, displayName: string) => {
+      const ok = await askConfirm({
+        title: L("Close {name}?", { name: displayName }),
+        body: L("DriveSweep asks every {name} window to close, just like clicking its X button. Save your work first: the app may ask you to save, and anything it does not close stays open.", { name: displayName }),
+        confirmLabel: L("Close App"),
+        tone: "danger",
+      });
+      if (!ok) return;
       try {
         const res = await callNative<{ ok: boolean; message?: string; error?: string }>(
           "close_app_group",
@@ -1006,16 +1092,16 @@ export function App() {
           true
         );
         if (res.ok) {
-          pushToast("success", `Requested ${displayName} to close`, res.message);
+          pushToast("success", L("Requested {displayName} to close", { displayName: displayName }), res.message);
           loadSystemTelemetry();
         } else {
-          pushToast("warning", `Could not close ${displayName}`, res.error);
+          pushToast("warning", L("Could not close {displayName}", { displayName: displayName }), res.error);
         }
       } catch (err) {
-        pushToast("error", "Close app failed", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Close app failed"), err instanceof Error ? err.message : String(err));
       }
     },
-    [loadSystemTelemetry, pushToast]
+    [askConfirm, loadSystemTelemetry, pushToast]
   );
 
   const handleToggleStartup = useCallback(
@@ -1023,13 +1109,13 @@ export function App() {
       try {
         const res = await callNative<{ ok: boolean; error?: string }>("set_startup_item_enabled", id, enabled);
         if (!res.ok) {
-          pushToast("warning", "Startup change failed", res.error || "Administrator rights may be required.");
+          pushToast("warning", L("Startup change failed"), res.error || L("Administrator rights may be required."));
           return;
         }
         setStartup((prev) => prev.map((s) => (s.id === id ? { ...s, enabled } : s)));
-        pushToast("info", enabled ? "Startup entry enabled" : "Startup entry disabled");
+        pushToast("info", enabled ? L("Startup entry enabled") : L("Startup entry disabled"));
       } catch (err) {
-        pushToast("error", "Startup change failed", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Startup change failed"), err instanceof Error ? err.message : String(err));
       }
     },
     [pushToast]
@@ -1039,13 +1125,13 @@ export function App() {
     try {
       const res = await callNative<{ ok: boolean; error?: string }>("empty_recycle_bin", null, true);
       if (!res.ok) {
-        pushToast("error", "Could not empty Recycle Bin", res.error);
+        pushToast("error", L("Could not empty Recycle Bin"), res.error);
         return;
       }
-      pushToast("success", "Recycle Bin emptied");
+      pushToast("success", L("Recycle Bin emptied"));
       await Promise.all([loadSystemTelemetry(), refreshHistoryAndUndo()]);
     } catch (err) {
-      pushToast("error", "Could not empty Recycle Bin", err instanceof Error ? err.message : String(err));
+      pushToast("error", L("Could not empty Recycle Bin"), err instanceof Error ? err.message : String(err));
     }
   }, [loadSystemTelemetry, pushToast, refreshHistoryAndUndo]);
 
@@ -1054,11 +1140,11 @@ export function App() {
     setCleanupQueue([
       {
         id: "windows-old",
-        label: "Previous Windows Installation (Windows.old)",
+        label: L("Previous Windows Installation (Windows.old)"),
         path: systemSpace.windows_old.path,
         sizeBytes: systemSpace.windows_old.size_bytes,
         safety: "review",
-        reason: "Old Windows upgrade backup folder.",
+        reason: L("Old Windows upgrade backup folder."),
       },
     ]);
   }, [systemSpace]);
@@ -1068,13 +1154,13 @@ export function App() {
       try {
         const res = await callNative<{ ok: boolean; error?: string }>("set_hibernation_enabled", enable);
         if (!res.ok) {
-          pushToast("warning", "Hibernation change failed", res.error || "Requires Administrator mode.");
+          pushToast("warning", L("Hibernation change failed"), res.error || L("Requires Administrator mode."));
           return;
         }
-        pushToast("success", enable ? "Hibernation enabled" : "Hibernation disabled");
+        pushToast("success", enable ? L("Hibernation enabled") : L("Hibernation disabled"));
         loadSystemTelemetry();
       } catch (err) {
-        pushToast("error", "Hibernation action failed", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Hibernation action failed"), err instanceof Error ? err.message : String(err));
       }
     },
     [loadSystemTelemetry, pushToast]
@@ -1088,13 +1174,13 @@ export function App() {
           vhdxPath
         );
         if (!res.ok) {
-          pushToast("warning", "Virtual disk shrink failed", res.error || "Requires Administrator mode.");
+          pushToast("warning", L("Virtual disk shrink failed"), res.error || L("Requires Administrator mode."));
           return;
         }
-        pushToast("success", "Virtual disk compacted", res.freed_human ? `Reclaimed ${res.freed_human}` : vhdxPath);
+        pushToast("success", L("Virtual disk compacted"), res.freed_human ? L("Reclaimed {freedHuman}", { freedHuman: res.freed_human }) : vhdxPath);
         loadSystemTelemetry();
       } catch (err) {
-        pushToast("error", "Virtual disk shrink failed", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Virtual disk shrink failed"), err instanceof Error ? err.message : String(err));
       }
     },
     [loadSystemTelemetry, pushToast]
@@ -1111,7 +1197,7 @@ export function App() {
         error?: string;
       }>("analyze_winsxs");
       if (!res.ok) {
-        pushToast("warning", "WinSxS analysis failed", res.error || "Requires Administrator mode.");
+        pushToast("warning", L("WinSxS analysis failed"), res.error || L("Requires Administrator mode."));
         return;
       }
       setWinsxsReport({
@@ -1121,7 +1207,7 @@ export function App() {
         cleanup_recommended: Boolean(res.cleanup_recommended),
       });
     } catch (err) {
-      pushToast("error", "WinSxS analysis failed", err instanceof Error ? err.message : String(err));
+      pushToast("error", L("WinSxS analysis failed"), err instanceof Error ? err.message : String(err));
     }
   }, [pushToast]);
 
@@ -1129,13 +1215,13 @@ export function App() {
     try {
       const res = await callNative<{ ok: boolean; error?: string }>("run_winsxs_cleanup");
       if (!res.ok) {
-        pushToast("warning", "WinSxS cleanup failed", res.error || "Requires Administrator mode.");
+        pushToast("warning", L("WinSxS cleanup failed"), res.error || L("Requires Administrator mode."));
         return;
       }
-      pushToast("success", "WinSxS component store trimmed");
+      pushToast("success", L("WinSxS component store trimmed"));
       handleAnalyzeWinSxS();
     } catch (err) {
-      pushToast("error", "WinSxS cleanup failed", err instanceof Error ? err.message : String(err));
+      pushToast("error", L("WinSxS cleanup failed"), err instanceof Error ? err.message : String(err));
     }
   }, [handleAnalyzeWinSxS, pushToast]);
 
@@ -1176,10 +1262,10 @@ export function App() {
             ollamaUrl: res.ai_ollama_url,
             ollamaModel: res.ai_ollama_model,
           });
-          pushToast("success", "AI Advisor settings saved");
+          pushToast("success", L("AI Advisor settings saved"));
         }
       } catch (err) {
-        pushToast("error", "Could not save AI settings", err instanceof Error ? err.message : String(err));
+        pushToast("error", L("Could not save AI settings"), err instanceof Error ? err.message : String(err));
       }
     },
     [pushToast]
@@ -1210,11 +1296,11 @@ export function App() {
           assetSize: Number(res.asset_size || 0),
         });
         setUpdateStatusText(`Update available: v${res.latest_version} (${res.asset_name})`);
-        pushToast("info", `DriveSweep v${res.latest_version} available`);
+        pushToast("info", L("DriveSweep v{latestVersion} available", { latestVersion: res.latest_version }));
       } else {
         setAvailableUpdate(null);
         setUpdateStatusText(`Up to date (v${appVersion})`);
-        pushToast("success", "DriveSweep is up to date");
+        pushToast("success", L("DriveSweep is up to date"));
       }
     } catch (err) {
       setUpdateStatusText(err instanceof Error ? err.message : String(err));
@@ -1252,16 +1338,16 @@ export function App() {
           continue;
         }
         if (st.status === "error") {
-          pushToast("error", "Update failed", st.error || st.message);
+          pushToast("error", L("Update failed"), st.error || st.message);
         } else {
-          pushToast("success", "Update installer launched", st.message);
+          pushToast("success", L("Update installer launched"), st.message);
         }
         break;
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setUpdateProgress({ status: "error", percent: 0, message: msg, error: msg });
-      pushToast("error", "Update failed", msg);
+      pushToast("error", L("Update failed"), msg);
     }
   }, [availableUpdate, pushToast]);
 
@@ -1329,10 +1415,10 @@ export function App() {
           </div>
           <div>
             <div className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100 leading-none">
-              DriveSweep
+              {"DriveSweep"}
             </div>
             <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
-              v{appVersion} · Windows
+              {appVersion ? `v${appVersion}` : ""}
             </div>
           </div>
         </div>
@@ -1340,7 +1426,7 @@ export function App() {
           type="button"
           onClick={() => setMobileNavOpen(false)}
           className="lg:hidden p-1 text-slate-500 hover:text-slate-900 dark:text-slate-400"
-          aria-label="Close navigation"
+          aria-label={L("Close navigation")}
         >
           <X className="w-4 h-4" />
         </button>
@@ -1361,17 +1447,17 @@ export function App() {
                 const fresh = await callNative<DriveInfo[]>("refresh_drives");
                 if (Array.isArray(fresh)) {
                   setDrives(fresh);
-                  pushToast("info", "Drives refreshed", `${fresh.length} volumes ready`);
+                  pushToast("info", L("Drives refreshed"), L("{length} volumes ready", { length: fresh.length }));
                 }
               } catch (err) {
-                pushToast("error", "Could not refresh drives", err instanceof Error ? err.message : String(err));
+                pushToast("error", L("Could not refresh drives"), err instanceof Error ? err.message : String(err));
               } finally {
                 setRefreshingDrives(false);
               }
             }}
             className="text-[11px] text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-center gap-1 disabled:opacity-40"
-            title="Refresh drives"
-            aria-label="Refresh drives"
+            title={L("Refresh drives")}
+            aria-label={L("Refresh drives")}
           >
             <RefreshCw className={`w-3 h-3 ${refreshingDrives ? "animate-spin" : ""}`} />
           </button>
@@ -1400,7 +1486,7 @@ export function App() {
                     {d.name}
                   </span>
                   <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
-                    {d.free_human} free
+                    {L("{freeHuman} free", { freeHuman: d.free_human })}
                   </span>
                 </div>
                 <div className="mt-1 h-1.5 w-full rounded bg-slate-200 dark:bg-slate-800 overflow-hidden">
@@ -1429,9 +1515,9 @@ export function App() {
 
       {/* Navigation */}
       <div className="flex-1 overflow-y-auto p-2.5 space-y-4">
-        <nav aria-label="Workspace" className="space-y-0.5">
+        <nav aria-label={L("Workspace")} className="space-y-0.5">
           <div className="px-2.5 pb-1 text-[10px] uppercase tracking-wider font-semibold text-slate-400 dark:text-slate-500">
-            Workspace
+            {L("Workspace")}
           </div>
           {navItems
             .filter((i) => i.section === "workspace")
@@ -1466,9 +1552,9 @@ export function App() {
             })}
         </nav>
 
-        <nav aria-label="Safety and Audit" className="space-y-0.5">
+        <nav aria-label={L("Safety and Audit")} className="space-y-0.5">
           <div className="px-2.5 pb-1 text-[10px] uppercase tracking-wider font-semibold text-slate-400 dark:text-slate-500">
-            Safety &amp; Audit
+            {L("Safety & Audit")}
           </div>
           {navItems
             .filter((i) => i.section === "safety")
@@ -1531,19 +1617,19 @@ export function App() {
                 try {
                   const res = await callNative<{ ok?: boolean; launching?: boolean; error?: string }>("relaunch_as_admin");
                   if (res && res.ok === false) {
-                    pushToast("warning", "Admin elevation declined", res.error || "Continuing in Standard Mode.");
+                    pushToast("warning", L("Admin elevation declined"), res.error || L("Continuing in Standard Mode."));
                   } else if (res?.launching) {
-                    pushToast("info", "Relaunching as Administrator...");
+                    pushToast("info", L("Relaunching as Administrator..."));
                   }
                 } catch (err) {
-                  pushToast("error", "Could not relaunch as Admin", err instanceof Error ? err.message : String(err));
+                  pushToast("error", L("Could not relaunch as Admin"), err instanceof Error ? err.message : String(err));
                 } finally {
                   setElevatingAdmin(false);
                 }
               }}
               className="px-2 py-1 text-[11px] font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 shrink-0"
             >
-              Admin
+              {L("Admin")}
             </button>
           )}
         </div>
@@ -1577,7 +1663,7 @@ export function App() {
               type="button"
               onClick={() => setMobileNavOpen(true)}
               className="lg:hidden p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              aria-label="Open navigation menu"
+              aria-label={L("Open navigation menu")}
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -1609,9 +1695,9 @@ export function App() {
               className="hidden sm:inline-flex items-center gap-2 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
             >
               <Search className="w-3.5 h-3.5" />
-              <span>Quick Jump...</span>
+              <span>{L("Quick Jump...")}</span>
               <kbd className="font-mono text-[10px] px-1 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                Ctrl+K
+                {"Ctrl+K"}
               </kbd>
             </button>
 
@@ -1622,7 +1708,7 @@ export function App() {
                 className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 <Camera className="w-3.5 h-3.5 text-blue-500" />
-                Snapshot
+                {L("Snapshot")}
               </button>
             )}
 
@@ -1632,8 +1718,8 @@ export function App() {
                 updateSettings({ theme: settings.theme === "dark" ? "light" : "dark" })
               }
               className="p-2 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-              aria-label="Toggle Light or Dark theme"
-              title="Toggle Light / Dark theme"
+              aria-label={L("Toggle Light or Dark theme")}
+              title={L("Toggle Light / Dark theme")}
             >
               {settings.theme === "dark" ? (
                 <Sun className="w-4 h-4 text-amber-400" />
@@ -1651,8 +1737,7 @@ export function App() {
               <Activity className="w-4 h-4 text-blue-600 dark:text-blue-400 animate-pulse shrink-0" />
               <div className="min-w-0">
                 <div className="font-semibold text-blue-900 dark:text-blue-200">
-                  Scanning ({scanProgress.engine}) · {formatNumber(scanProgress.filesScanned)} files ·{" "}
-                  {formatBytes(scanProgress.bytesScanned)}
+                  {L("Scanning: {files} files, {size}", { files: formatNumber(scanProgress.filesScanned), size: formatBytes(scanProgress.bytesScanned) })}
                 </div>
                 <div className="font-mono text-[11px] text-blue-700/80 dark:text-blue-300/80 truncate max-w-2xl">
                   {scanProgress.currentPath}
@@ -1664,7 +1749,7 @@ export function App() {
               onClick={handleCancelScan}
               className="px-2.5 py-1 text-xs font-medium rounded border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/50"
             >
-              Cancel Scan
+              {L("Cancel Scan")}
             </button>
           </div>
         )}
@@ -1679,10 +1764,10 @@ export function App() {
                 </div>
                 <div>
                   <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-                    Choose a Drive or Folder to Map
+                    {L("Choose a Drive or Folder to Map")}
                   </h1>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
-                    DriveSweep builds an interactive squarified treemap, radial sunburst, Dev Projects breakdown, and snapshot history for any drive or folder on your PC.
+                    {L("DriveSweep builds an interactive squarified treemap, radial sunburst, Dev Projects breakdown, and snapshot history for any drive or folder on your PC.")}
                   </p>
                 </div>
                 <div className="flex flex-wrap justify-center gap-2 pt-2">
@@ -1694,7 +1779,7 @@ export function App() {
                       className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors"
                     >
                       <HardDrive className="w-3.5 h-3.5" />
-                      Scan {d.name} ({d.used_human})
+                      {L("Scan {name} ({usedHuman})", { name: d.name, usedHuman: d.used_human })}
                     </button>
                   ))}
                   <button
@@ -1703,7 +1788,7 @@ export function App() {
                     className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                   >
                     <FolderOpen className="w-3.5 h-3.5 text-blue-500" />
-                    Scan Custom Folder...
+                    {L("Scan Custom Folder...")}
                   </button>
                 </div>
               </div>
@@ -1781,16 +1866,19 @@ export function App() {
               source={source}
               tree={tree}
               nativeFuzzyGroups={nativeFuzzyGroups}
+              nativeExplorer={nativeExplorer}
               exclusions={exclusions}
               stagedPaths={stagedPaths}
               duplicates={duplicates}
               duplicatesScanning={duplicatesScanning}
               duplicatesProgress={duplicatesProgress}
               onScanDuplicates={handleScanDuplicates}
+              onCancelDuplicates={() => callNative("cancel_duplicate_scan").catch(() => undefined)}
               onAskAdvisor={setAdvisorTarget}
               onToggleExclusion={handleToggleExclusion}
               onToggleStageTarget={handleToggleStageTarget}
               onQueueCleanup={setCleanupQueue}
+              onOpenInExplorer={handleOpenInExplorer}
             />
           )}
 
@@ -1846,7 +1934,7 @@ export function App() {
               onClearHistory={async () => {
                 await callNative("clear_history").catch(() => {});
                 setHistory([]);
-                pushToast("info", "Cleanup log cleared");
+                pushToast("info", L("Cleanup log cleared"));
               }}
               onOpenRecycleBin={() => callNative("open_recycle_bin").catch(() => {})}
             />
@@ -1873,6 +1961,14 @@ export function App() {
               onCheckForUpdates={handleCheckUpdates}
               onInstallUpdate={handleInstallUpdate}
               onOpenDataDir={() => callNative("open_data_dir").catch(() => {})}
+              onOpenLog={() =>
+                callNative<{ ok: boolean; error?: string }>("open_log_file")
+                  .then((r) => {
+                    if (!r?.ok) pushToast("warning", L("Could not open the diagnostics log"), r?.error);
+                  })
+                  .catch(() => undefined)
+              }
+              onMessage={pushToast}
               onSaveAiConfig={handleSaveAiConfig}
             />
           )}
@@ -1886,13 +1982,13 @@ export function App() {
                 <Layers className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                 <div>
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
-                    What-If Space Preview
+                    {L("What-If Space Preview")}
                   </span>
                   <span className="ml-2 font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">
                     -{formatBytes(stagedSavingsBytes)}
                   </span>
                   <span className="ml-1.5 text-slate-500 dark:text-slate-400">
-                    ({stagedTargets.length} staged)
+                    {L("({count} staged)", { count: stagedTargets.length })}
                   </span>
                 </div>
               </div>
@@ -1902,7 +1998,7 @@ export function App() {
                   onClick={() => setStagedMap({})}
                   className="px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
-                  Clear
+                  {L("Clear")}
                 </button>
                 <button
                   type="button"
@@ -1910,7 +2006,7 @@ export function App() {
                   className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded bg-blue-600 text-white hover:bg-blue-700"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  Review &amp; Clean
+                  {L("Review & Clean")}
                 </button>
               </div>
             </div>
@@ -1957,6 +2053,7 @@ export function App() {
         executing={cleanupExecuting}
         progressText={cleanupProgressText}
         onClose={() => setCleanupQueue(null)}
+        onStop={() => callNative("cancel_cleanup").catch(() => undefined)}
         onExecuteCleanup={handleExecuteCleanup}
       />
 
@@ -1983,6 +2080,20 @@ export function App() {
         onSwitchDrive={(drivePath) => startNativeDriveScan(drivePath, false)}
         onExportTree={(fmt) => exportTreeReport(tree, fmt)}
       />
+
+      {confirmState && (
+        <ConfirmDialog request={confirmState.request} cancelLabel={L("Cancel")} onAnswer={answerConfirm} />
+      )}
+
+      {firstRunOpen && (
+        <FirstRunNotice
+          onAccept={(checkUpdates) => {
+            setFirstRunOpen(false);
+            setAutoCheckUpdates(checkUpdates);
+            callNative("accept_disclaimer", checkUpdates).catch(() => undefined);
+          }}
+        />
+      )}
 
       {/* Toasts */}
       <div

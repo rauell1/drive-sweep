@@ -1,3 +1,4 @@
+import { L } from "../lib/i18n";
 import React, { useState } from "react";
 import {
   Cpu,
@@ -70,7 +71,7 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
             {t(lang, "systemTitle")}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Live Windows RAM utilization, startup programs, Recycle Bin, virtual disks, and system maintenance tools.
+            {L("Live Windows RAM utilization, startup programs, Recycle Bin, virtual disks, and system maintenance tools.")}
           </p>
         </div>
         <button
@@ -79,7 +80,7 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-          Refresh Telemetry
+          {L("Refresh Telemetry")}
         </button>
       </div>
 
@@ -89,10 +90,10 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
               <Cpu className="w-4 h-4 text-blue-500" />
-              RAM Utilization · {memory.verdict.title}
+              {L("RAM Utilization · {title}", { title: memory.verdict.title })}
             </div>
             <div className="font-mono tabular-nums text-xs text-slate-600 dark:text-slate-300">
-              {memory.used_human} / {memory.total_human} ({memory.used_pct}%) · {memory.process_count} processes
+              {L("{usedHuman} / {totalHuman} ({usedPct}%) · {processCount} processes", { usedHuman: memory.used_human, totalHuman: memory.total_human, usedPct: memory.used_pct, processCount: memory.process_count })}
             </div>
           </div>
 
@@ -101,23 +102,23 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
               <div
                 className="bg-blue-600 h-full transition-all"
                 style={{ width: `${memory.used_pct}%` }}
-                title={`Active: ${memory.used_human}`}
+                title={L("Active: {usedHuman}", { usedHuman: memory.used_human })}
               />
               <div
                 className="bg-cyan-500/70 h-full transition-all"
                 style={{
                   width: `${Math.max(0, Math.min(100 - memory.used_pct, (memory.cached_bytes / memory.total_bytes) * 100))}%`,
                 }}
-                title={`Cached: ${memory.cached_human}`}
+                title={L("Cached: {cachedHuman}", { cachedHuman: memory.cached_human })}
               />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
               <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono tabular-nums">
-                <span>Active {memory.used_human}</span>
-                <span>· Cached {memory.cached_human}</span>
-                <span>· Free {memory.free_human}</span>
-                <span>· Commit {memory.commit_pct}%</span>
+                <span>{L("Active {usedHuman}", { usedHuman: memory.used_human })}</span>
+                <span>{L("· Cached {cachedHuman}", { cachedHuman: memory.cached_human })}</span>
+                <span>{L("· Free {freeHuman}", { freeHuman: memory.free_human })}</span>
+                <span>{L("· Commit {commitPct}%", { commitPct: memory.commit_pct })}</span>
               </div>
               <p className="text-slate-500 dark:text-slate-400 max-w-xl">{memory.verdict.advice}</p>
             </div>
@@ -127,11 +128,11 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  <th className="py-2 pl-4 pr-2 font-medium">Application</th>
-                  <th className="py-2 px-2 font-medium text-right">Processes</th>
-                  <th className="py-2 px-2 font-medium text-right">Share</th>
-                  <th className="py-2 px-2 font-medium text-right">Memory</th>
-                  <th className="py-2 pl-2 pr-4 font-medium text-right">Control</th>
+                  <th className="py-2 pl-4 pr-2 font-medium">{L("Application")}</th>
+                  <th className="py-2 px-2 font-medium text-right">{L("Processes")}</th>
+                  <th className="py-2 px-2 font-medium text-right">{L("Share")}</th>
+                  <th className="py-2 px-2 font-medium text-right">{L("Memory")}</th>
+                  <th className="py-2 pl-2 pr-4 font-medium text-right">{L("Control")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-[13px]">
@@ -160,10 +161,10 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
                           className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-rose-300 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
                         >
                           <XCircle className="w-3.5 h-3.5" />
-                          Close App
+                          {L("Close App")}
                         </button>
                       ) : (
-                        <span className="text-xs text-slate-400">System</span>
+                        <span className="text-xs text-slate-400">{L("System")}</span>
                       )}
                     </td>
                   </tr>
@@ -181,16 +182,16 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
           <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] divide-y divide-slate-200 dark:divide-slate-800">
             <div className="px-4 py-3 flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
               <Wrench className="w-4 h-4 text-blue-500" />
-              System Storage Maintenance
+              {L("System Storage Maintenance")}
             </div>
 
             <div className="p-4 flex items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                  Recycle Bin
+                  {L("Recycle Bin")}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                  {systemSpace.recycle_bin.item_count} items · {systemSpace.recycle_bin.size_human}
+                  {L("{itemCount} items · {sizeHuman}", { itemCount: systemSpace.recycle_bin.item_count, sizeHuman: systemSpace.recycle_bin.size_human })}
                 </div>
               </div>
               {confirmRecycle ? (
@@ -200,7 +201,7 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
                     onClick={() => setConfirmRecycle(false)}
                     className="px-2.5 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
                   >
-                    Cancel
+                    {L("Cancel")}
                   </button>
                   <button
                     type="button"
@@ -210,7 +211,7 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
                     }}
                     className="px-2.5 py-1 text-xs font-medium rounded bg-rose-600 text-white hover:bg-rose-700"
                   >
-                    Confirm Empty
+                    {L("Confirm Empty")}
                   </button>
                 </div>
               ) : (
@@ -221,7 +222,7 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
                   className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  Empty Bin
+                  {L("Empty Bin")}
                 </button>
               )}
             </div>
@@ -229,12 +230,12 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
             <div className="p-4 flex items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                  Previous Windows Install (Windows.old)
+                  {L("Previous Windows Install (Windows.old)")}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                   {systemSpace.windows_old.present
                     ? `${systemSpace.windows_old.path} · ${systemSpace.windows_old.size_human}`
-                    : "Not present (cleaned)"}
+                    : L("Not present (cleaned)")}
                 </div>
               </div>
               <button
@@ -243,19 +244,19 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
                 onClick={onCleanWindowsOld}
                 className="px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
               >
-                Remove
+                {L("Remove")}
               </button>
             </div>
 
             <div className="p-4 flex items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                  Hibernation File (hiberfil.sys)
+                  {L("Hibernation File (hiberfil.sys)")}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                   {systemSpace.hibernation.present
-                    ? `Enabled · ${systemSpace.hibernation.size_human}`
-                    : "Disabled · 0 B"}
+                    ? L("Enabled · {sizeHuman}", { sizeHuman: systemSpace.hibernation.size_human })
+                    : L("Disabled · 0 B")}
                 </div>
               </div>
               <button
@@ -263,19 +264,19 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
                 onClick={() => onToggleHibernation(!systemSpace.hibernation.present)}
                 className="px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
-                {systemSpace.hibernation.present ? "Disable" : "Enable"}
+                {systemSpace.hibernation.present ? L("Disable") : L("Enable")}
               </button>
             </div>
 
             <div className="p-4 flex items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                  WinSxS Component Store (DISM)
+                  {L("WinSxS Component Store (DISM)")}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                   {winsxsReport
-                    ? `${winsxsReport.component_store_size} total · ${winsxsReport.backups_and_disabled} reclaimable`
-                    : "Analyze superseded update packages"}
+                    ? L("{componentStoreSize} total · {backupsAndDisabled} reclaimable", { componentStoreSize: winsxsReport.component_store_size, backupsAndDisabled: winsxsReport.backups_and_disabled })
+                    : L("Analyze superseded update packages")}
                 </div>
               </div>
               <div className="flex items-center gap-1.5">
@@ -284,7 +285,7 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
                   onClick={onAnalyzeWinSxS}
                   className="px-2.5 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
-                  Analyze
+                  {L("Analyze")}
                 </button>
                 {winsxsReport?.cleanup_recommended && (
                   <button
@@ -292,7 +293,7 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
                     onClick={onRunWinSxSCleanup}
                     className="px-2.5 py-1.5 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
                   >
-                    Clean
+                    {L("Clean")}
                   </button>
                 )}
               </div>
@@ -305,7 +306,7 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
               <div className="px-4 py-3 flex items-center justify-between text-xs font-semibold text-slate-900 dark:text-slate-100">
                 <span className="inline-flex items-center gap-2">
                   <HardDrive className="w-4 h-4 text-blue-500" />
-                  WSL2 &amp; Docker Virtual Disks (.vhdx)
+                  {L("WSL2 & Docker Virtual Disks (.vhdx)")}
                 </span>
                 <span className="font-mono tabular-nums text-slate-500">
                   {systemSpace.virtual_disks.total_human}
@@ -330,7 +331,7 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
                       onClick={() => onCompactVirtualDisk(disk.path)}
                       className="px-2.5 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                     >
-                      Compact
+                      {L("Compact")}
                     </button>
                   </div>
                 </div>
@@ -340,7 +341,7 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
             <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] divide-y divide-slate-200 dark:divide-slate-800">
               <div className="px-4 py-3 flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
                 <Power className="w-4 h-4 text-blue-500" />
-                Startup Applications
+                {L("Startup Applications")}
               </div>
               {startup.map((item) => (
                 <div key={item.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
@@ -362,7 +363,7 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
                         : "border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400"
                     }`}
                   >
-                    {item.enabled ? "Enabled" : "Disabled"}
+                    {item.enabled ? L("Enabled") : L("Disabled")}
                   </button>
                 </div>
               ))}

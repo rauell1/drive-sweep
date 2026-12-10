@@ -1,3 +1,4 @@
+import { L } from "../lib/i18n";
 import React, { useMemo, useState } from "react";
 import { AlertTriangle, Download, Trash2, X } from "lucide-react";
 import type { ActiveSource, CleanupTarget } from "../types";
@@ -11,6 +12,8 @@ interface CleanupPreviewDrawerProps {
   executing: boolean;
   progressText?: string;
   onClose: () => void;
+  /** Stops a running cleanup after the item in progress; what is done stays done. */
+  onStop: () => void;
   onExecuteCleanup: (targets: CleanupTarget[], mode: "recycle" | "permanent") => void;
 }
 
@@ -18,6 +21,7 @@ export const CleanupPreviewDrawer: React.FC<CleanupPreviewDrawerProps> = ({
   targets,
   exclusions,
   executing,
+  onStop,
   progressText,
   onClose,
   onExecuteCleanup,
@@ -53,20 +57,20 @@ export const CleanupPreviewDrawer: React.FC<CleanupPreviewDrawerProps> = ({
         className="w-full max-w-[480px] h-full bg-white dark:bg-[#111827] border-l border-slate-200 dark:border-slate-800 flex flex-col shadow-2xl"
         role="dialog"
         aria-modal="true"
-        aria-label="Cleanup Preview and Safety Check"
+        aria-label={L("Cleanup Preview and Safety Check")}
       >
         <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Trash2 className="w-4 h-4 text-rose-600 dark:text-rose-400" />
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Cleanup Preview &amp; Safety Check
+              {L("Cleanup Preview & Safety Check")}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
-            aria-label="Close Cleanup Preview"
+            aria-label={L("Close Cleanup Preview")}
           >
             <X className="w-4 h-4" />
           </button>
@@ -75,11 +79,11 @@ export const CleanupPreviewDrawer: React.FC<CleanupPreviewDrawerProps> = ({
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 flex items-center justify-between text-xs">
           <div>
             <span className="font-semibold text-slate-900 dark:text-slate-100 font-mono tabular-nums">
-              {activeTargets.length} targets ready
+              {L("{length} targets ready", { length: activeTargets.length })}
             </span>
             {skippedTargets.length > 0 && (
               <span className="ml-2 text-amber-600 dark:text-amber-400">
-                · {skippedTargets.length} protected skipped
+                {L("· {length} protected skipped", { length: skippedTargets.length })}
               </span>
             )}
           </div>
@@ -97,7 +101,7 @@ export const CleanupPreviewDrawer: React.FC<CleanupPreviewDrawerProps> = ({
               >
                 <div className="min-w-0">
                   <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
-                    {item.label}
+                    {L(item.label)}
                     <span className={`ml-1.5 font-normal ${SAFETY_META[item.safety].textClass}`}>
                       · {SAFETY_META[item.safety].shortLabel}
                     </span>
@@ -115,7 +119,7 @@ export const CleanupPreviewDrawer: React.FC<CleanupPreviewDrawerProps> = ({
 
           <div className="space-y-2.5">
             <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-              Removal Mode
+              {L("Removal Mode")}
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -130,8 +134,8 @@ export const CleanupPreviewDrawer: React.FC<CleanupPreviewDrawerProps> = ({
                     : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400"
                 }`}
               >
-                <div className="font-semibold">Recycle Bin (Safe)</div>
-                <div className="text-[11px] opacity-80 mt-0.5">Undoable from Cleanup Log</div>
+                <div className="font-semibold">{L("Recycle Bin (Safe)")}</div>
+                <div className="text-[11px] opacity-80 mt-0.5">{L("Undoable from Cleanup Log")}</div>
               </button>
               <button
                 type="button"
@@ -142,8 +146,8 @@ export const CleanupPreviewDrawer: React.FC<CleanupPreviewDrawerProps> = ({
                     : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400"
                 }`}
               >
-                <div className="font-semibold">Delete Forever</div>
-                <div className="text-[11px] opacity-80 mt-0.5">Bypasses Recycle Bin</div>
+                <div className="font-semibold">{L("Delete Forever")}</div>
+                <div className="text-[11px] opacity-80 mt-0.5">{L("Bypasses Recycle Bin")}</div>
               </button>
             </div>
           </div>
@@ -152,10 +156,10 @@ export const CleanupPreviewDrawer: React.FC<CleanupPreviewDrawerProps> = ({
             <div className="border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 rounded-md p-3.5 text-xs space-y-2">
               <div className="flex items-center gap-2 font-semibold text-rose-800 dark:text-rose-300">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
-                Permanent Deletion Cannot Be Undone
+                {L("Permanent Deletion Cannot Be Undone")}
               </div>
               <p className="text-rose-800/90 dark:text-rose-300/90 leading-relaxed">
-                Selected items will be erased immediately without moving to the Windows Recycle Bin.
+                {L("Selected items will be erased immediately without moving to the Windows Recycle Bin.")}
               </p>
               <label className="flex items-center gap-2 pt-1 font-medium text-slate-900 dark:text-slate-100">
                 <input
@@ -164,7 +168,7 @@ export const CleanupPreviewDrawer: React.FC<CleanupPreviewDrawerProps> = ({
                   onChange={(e) => setConfirmPermanent(e.target.checked)}
                   className="accent-rose-600"
                 />
-                I have reviewed every path and want to delete permanently
+                {L("I have reviewed every path and want to delete permanently")}
               </label>
             </div>
           )}
@@ -183,17 +187,16 @@ export const CleanupPreviewDrawer: React.FC<CleanupPreviewDrawerProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
           >
             <Download className="w-3.5 h-3.5" />
-            Export CSV
+            {L("Export CSV")}
           </button>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onClose}
-              disabled={executing}
+              onClick={executing ? onStop : onClose}
               className="px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-40"
             >
-              Cancel
+              {executing ? L("Stop") : L("Cancel")}
             </button>
             <button
               type="button"
@@ -206,10 +209,10 @@ export const CleanupPreviewDrawer: React.FC<CleanupPreviewDrawerProps> = ({
               }`}
             >
               {executing
-                ? "Cleaning..."
+                ? L("Cleaning...")
                 : deleteMode === "recycle"
-                  ? `Move to Recycle Bin (${formatBytes(totalBytes)})`
-                  : "Delete Permanently"}
+                  ? L("Move to Recycle Bin ({totalBytes})", { totalBytes: formatBytes(totalBytes) })
+                  : L("Delete Permanently")}
             </button>
           </div>
         </div>

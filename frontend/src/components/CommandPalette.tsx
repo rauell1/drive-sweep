@@ -1,3 +1,4 @@
+import { L } from "../lib/i18n";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Camera,
@@ -117,7 +118,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "act-ai-plan",
         group: "Actions",
         label: t(lang, "aiCleanupPlan"),
-        subtitle: "Run Gemini batch prioritization across top reclaimable targets",
+        subtitle: L("Run Gemini batch prioritization across top reclaimable targets"),
         icon: Sparkles,
         onSelect: () => {
           onClose();
@@ -127,8 +128,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: "act-scan-local",
         group: "Actions",
-        label: "Scan Custom Folder...",
-        subtitle: "Pick any folder on your PC to analyze",
+        label: L("Scan Custom Folder..."),
+        subtitle: L("Pick any folder on your PC to analyze"),
         icon: FolderOpen,
         onSelect: () => {
           onClose();
@@ -138,8 +139,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: "act-rescan",
         group: "Actions",
-        label: "Re-scan Active Drive",
-        subtitle: "Force a fresh index of the current drive or folder",
+        label: L("Re-scan Active Drive"),
+        subtitle: L("Force a fresh index of the current drive or folder"),
         icon: RefreshCw,
         onSelect: () => {
           onClose();
@@ -150,7 +151,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "act-snapshot",
         group: "Actions",
         label: t(lang, "saveSnapshot"),
-        subtitle: "Capture current disk state for Trends & Diff",
+        subtitle: L("Capture current disk state for Trends & Diff"),
         icon: Camera,
         onSelect: () => {
           onClose();
@@ -160,8 +161,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: "act-theme",
         group: "Actions",
-        label: theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode",
-        subtitle: "Toggle DriveSweep precision color theme",
+        label: theme === "dark" ? L("Switch to Light Mode") : L("Switch to Dark Mode"),
+        subtitle: L("Toggle DriveSweep precision color theme"),
         icon: theme === "dark" ? Sun : Moon,
         onSelect: () => {
           onToggleTheme();
@@ -171,8 +172,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       ...drives.map((d) => ({
         id: `act-drive-${d.path}`,
         group: "Actions" as const,
-        label: `Scan Drive ${d.name}`,
-        subtitle: `${d.used_human} used of ${d.total_human} (${d.fstype || "Local"})`,
+        label: L("Scan Drive {name}", { name: d.name }),
+        subtitle: `${L("{used} used of {total}", { used: d.used_human, total: d.total_human })} (${d.fstype || L("Local")})`,
         icon: HardDrive,
         onSelect: () => {
           onSwitchDrive(d.path);
@@ -183,7 +184,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "act-export-csv",
         group: "Actions",
         label: t(lang, "exportCsv"),
-        subtitle: "Download current scan tree as CSV",
+        subtitle: L("Download current scan tree as CSV"),
         icon: Download,
         onSelect: () => {
           onExportTree("csv");
@@ -194,7 +195,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "act-export-json",
         group: "Actions",
         label: t(lang, "exportJson"),
-        subtitle: "Download full StorageNode JSON report",
+        subtitle: L("Download full StorageNode JSON report"),
         icon: Download,
         onSelect: () => {
           onExportTree("json");
@@ -322,7 +323,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         className="w-full max-w-[590px] bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded-lg shadow-2xl overflow-hidden flex flex-col"
         role="dialog"
         aria-modal="true"
-        aria-label="Quick jump command palette"
+        aria-label={L("Quick jump command palette")}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Search Input */}
@@ -333,14 +334,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to any folder, file, workspace view, or action..."
+            placeholder={L("Jump to any folder, file, workspace view, or action...")}
             className="flex-1 bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
             className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-            aria-label="Close palette"
+            aria-label={L("Close palette")}
           >
             <X className="w-4 h-4" />
           </button>
@@ -350,7 +351,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         <div className="max-h-[420px] overflow-y-auto py-1.5">
           {entries.length === 0 ? (
             <div className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-              No matching commands, folders, or files found.
+              {L("No matching commands, folders, or files found.")}
             </div>
           ) : (
             entries.map((entry, idx) => {
@@ -408,7 +409,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                             onAskAdvisor(entry.advisorTarget!);
                           }}
                           className="p-1 rounded text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-100/70 dark:hover:bg-blue-900/50"
-                          title="Ask AI Cleanup Advisor"
+                          title={L("Ask AI Cleanup Advisor")}
                         >
                           <Sparkles className="w-3.5 h-3.5" />
                         </button>
@@ -427,11 +428,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         {/* Footer hints */}
         <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
           <div className="flex items-center gap-3">
-            <span>↑↓ Navigate</span>
-            <span>↵ Select</span>
-            <span>Esc Close</span>
+            <span>↑↓ {L("Navigate")}</span>
+            <span>↵ {L("Select")}</span>
+            <span>{L("Esc Close")}</span>
           </div>
-          <span className="font-mono">⌘K / Ctrl+K</span>
+          <span className="font-mono">Ctrl+K</span>
         </div>
       </div>
     </div>
