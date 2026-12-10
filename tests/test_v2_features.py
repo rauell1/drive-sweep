@@ -98,20 +98,24 @@ def test_fuzzy_duplicates_need_matching_size_unless_versions():
 
     mb = 1024 * 1024
     old, new = 1_600_000_000.0, 1_700_000_000.0
+    # Use this account's own folders: other accounts' profiles are protected and left out.
+    home = os.path.expanduser("~")
+    dl = os.path.join(home, "Downloads")
+    code = os.path.join(home, "code")
     groups = group_fuzzy_duplicates(
         [
             # Same name, different size: different files, never grouped.
-            ("C:\\AppA\\resources", "app.asar", 5 * mb, old),
-            ("C:\\AppB\\resources", "app.asar", 7 * mb, new),
+            (os.path.join(home, "AppA", "resources"), "app.asar", 5 * mb, old),
+            (os.path.join(home, "AppB", "resources"), "app.asar", 7 * mb, new),
             # Browser copy with the same size: grouped, the original is kept.
-            ("C:\\Users\\me\\Downloads", "setup.exe", 3 * mb, old),
-            ("C:\\Users\\me\\Downloads", "setup (1).exe", 3 * mb, new),
+            (dl, "setup.exe", 3 * mb, old),
+            (dl, "setup (1).exe", 3 * mb, new),
             # Two versions of one installer: grouped, the newest is kept.
-            ("C:\\Users\\me\\Downloads", "Tool_v1.0.exe", 4 * mb, old),
-            ("C:\\Users\\me\\Downloads", "Tool_v2.0.exe", 6 * mb, new),
+            (dl, "Tool_v1.0.exe", 4 * mb, old),
+            (dl, "Tool_v2.0.exe", 6 * mb, new),
             # Files inside rebuildable caches are left alone.
-            ("C:\\code\\web\\node_modules\\x", "bundle.js", 2 * mb, old),
-            ("C:\\code\\api\\node_modules\\x", "bundle.js", 2 * mb, new),
+            (os.path.join(code, "web", "node_modules", "x"), "bundle.js", 2 * mb, old),
+            (os.path.join(code, "api", "node_modules", "x"), "bundle.js", 2 * mb, new),
         ]
     )
     by_label = {g["baseLabel"]: g for g in groups}
