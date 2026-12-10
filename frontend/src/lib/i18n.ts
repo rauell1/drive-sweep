@@ -359,3 +359,59 @@ export type I18nKey = keyof typeof TRANSLATIONS.en;
 export function t(lang: AppLanguage, key: I18nKey): string {
   return TRANSLATIONS[lang]?.[key] || TRANSLATIONS.en[key];
 }
+
+// ---------------------------------------------------------------------------------------------
+// Sentence translation. The full phrase table (about 900 sentences in es, fr, de and pt) lives in
+// public/i18n.js, which index.html loads before the app. Write interface text in English inside
+// L("...") and add its translations to PHRASES in that file; tests/test_i18n_phrases.py checks
+// that every L() phrase is translated and that no visible English is left outside L().
+// ---------------------------------------------------------------------------------------------
+
+interface DriveSweepI18nApi {
+  phrase: (text: string) => string;
+  t: (key: string) => string;
+  setLanguage: (lang: string) => string;
+  getLanguage: () => string;
+}
+
+declare global {
+  interface Window {
+    DriveSweepI18n?: DriveSweepI18nApi;
+  }
+}
+
+/** Translate an English sentence into the chosen language; {name} placeholders come from vars. */
+export function L(text: string, vars?: Record<string, string | number | null | undefined>): string {
+  const i18n = typeof window !== "undefined" ? window.DriveSweepI18n : undefined;
+  let out = i18n ? i18n.phrase(text) : text;
+  if (vars) for (const [k, v] of Object.entries(vars)) out = out.split(`{${k}}`).join(String(v ?? ""));
+  return out;
+}
+
+/** A keyed string from the classic table in public/i18n.js (used for the first-run notice). */
+export function tk(key: string, fallback = ""): string {
+  const value = typeof window !== "undefined" ? window.DriveSweepI18n?.t(key) : undefined;
+  return value && value !== key ? value : fallback;
+}
+
+export function setPhraseLanguage(lang: AppLanguage): void {
+  window.DriveSweepI18n?.setLanguage(lang);
+}
+
+// Messages the Python side returns (errors, statuses, explanations) are English. They are
+// translated as results arrive, so every place that shows res.error or res.message shows the
+// user's language. scripts/server_messages.py keeps the list of messages complete.
+const SERVER_MESSAGE_KEYS = ["error", "message", "reason", "stage", "note", "advice", "title", "verdict_text"];
+const SERVER_NESTED_KEYS = ["result", "docker_result", "update", "verdict", "summary"];
+
+export function translateServerResult<T>(value: T, depth = 0): T {
+  if (!value || typeof value !== "object" || Array.isArray(value) || depth > 2) return value;
+  const obj = value as Record<string, unknown>;
+  for (const key of SERVER_MESSAGE_KEYS) {
+    if (typeof obj[key] === "string" && obj[key]) obj[key] = L(obj[key] as string);
+  }
+  for (const key of SERVER_NESTED_KEYS) {
+    if (obj[key] && typeof obj[key] === "object") translateServerResult(obj[key], depth + 1);
+  }
+  return value;
+}

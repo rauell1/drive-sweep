@@ -60,70 +60,59 @@ function normalizeFuzzyKey(name: string): { key: string; ext: string; tag: strin
   return { key: `${cleaned}|${ext}`, ext, tag };
 }
 
+const COPY_TAGS = new Set(["Copy suffix", "Backup / Copy"]);
+const DEV_CACHE_NAMES = new Set([
+  "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+  ".next", ".nuxt", ".svelte-kit", ".angular", ".turbo", ".gradle", "target", ".parcel-cache",
+]);
+const isVersionTag = (tag: string) => /^V\d/.test(tag);
+const inDevCache = (path: string) =>
+  path.split(/[\\/]/).some((part) => DEV_CACHE_NAMES.has(part.toLowerCase()));
+
+/**
+ * Same rules as the engine (app/scanner.py group_fuzzy_duplicates): files that only share a
+ * name must also match in size; several versions of one installer are grouped by name; files in
+ * rebuildable caches are left out. Used for imported reports, where the engine has no file list.
+ */
 export function findFuzzyDuplicates(
   root: StorageNode,
   exclusions: string[],
   minBytes = 1024 * 1024
 ): FuzzyDuplicateGroup[] {
-  const buckets = new Map<
-    string,
-    { baseLabel: string; ext: string; entries: Array<{ node: StorageNode; tag: string }> }
-  >();
+  const buckets = new Map<string, { baseLabel: string; ext: string; entries: Array<{ node: StorageNode; tag: string }> }>();
 
   function walk(node: StorageNode) {
     if (node.kind === "file") {
-      if (node.size >= minBytes && node.safety !== "protected") {
+      if (node.size >= minBytes && node.safety !== "protected" && !inDevCache(node.path)) {
         const parsed = normalizeFuzzyKey(node.name);
         if (parsed) {
-          const existing = buckets.get(parsed.key);
-          if (existing) {
-            existing.entries.push({ node, tag: parsed.tag });
-          } else {
-            buckets.set(parsed.key, {
-              baseLabel: parsed.key.split("|")[0],
-              ext: parsed.ext,
-              entries: [{ node, tag: parsed.tag }],
-            });
-          }
+          const bucket = buckets.get(parsed.key);
+          if (bucket) bucket.entries.push({ node, tag: parsed.tag });
+          else buckets.set(parsed.key, { baseLabel: parsed.key.split("|")[0], ext: parsed.ext, entries: [{ node, tag: parsed.tag }] });
         }
       }
       return;
     }
-    if (node.children) {
-      for (const c of node.children) walk(c);
-    }
+    if (node.isDevBloat) return;
+    if (node.children) for (const c of node.children) walk(c);
   }
-
   walk(root);
 
   const groups: FuzzyDuplicateGroup[] = [];
-  for (const [key, bucket] of buckets.entries()) {
-    if (bucket.entries.length < 2) continue;
-
-    // Sort newest first (lowest ageDays), then prefer cleaner shorter names without Copy/(1)
-    const ordered = [...bucket.entries].sort((a, b) => {
-      if (a.node.ageDays !== b.node.ageDays) return a.node.ageDays - b.node.ageDays;
-      return a.node.name.length - b.node.name.length;
-    });
-
-    const reclaimable = ordered
-      .slice(1)
-      .reduce((acc, e) => acc + e.node.size, 0);
-
-    const hasVersion = ordered.some((e) => /^V\d/.test(e.tag));
-    const hasCopy = ordered.some((e) => e.tag === "Copy suffix" || e.tag === "Backup / Copy");
-    const reason = hasVersion
-      ? "Multiple versions of the same installer or archive"
-      : hasCopy
-        ? "Duplicate download or backup copy"
-        : "Same filename pattern across folders";
-
+  const addGroup = (id: string, baseLabel: string, ext: string, reason: string, entries: Array<{ node: StorageNode; tag: string }>) => {
+    const ordered = [...entries].sort((a, b) =>
+      reason.startsWith("Multiple versions")
+        ? a.node.ageDays - b.node.ageDays
+        : Number(COPY_TAGS.has(a.tag)) - Number(COPY_TAGS.has(b.tag)) ||
+          b.node.ageDays - a.node.ageDays ||
+          a.node.name.length - b.node.name.length
+    );
     groups.push({
-      id: key,
-      baseLabel: bucket.baseLabel,
-      ext: bucket.ext,
+      id,
+      baseLabel,
+      ext,
       reason,
-      reclaimableBytes: reclaimable,
+      reclaimableBytes: ordered.slice(1).reduce((acc, e) => acc + e.node.size, 0),
       items: ordered.map((e, idx) => ({
         path: e.node.path,
         name: e.node.name,
@@ -136,6 +125,28 @@ export function findFuzzyDuplicates(
         matchTag: e.tag,
       })),
     });
+  };
+
+  for (const [key, bucket] of buckets.entries()) {
+    if (bucket.entries.length < 2) continue;
+    const versions = bucket.entries.filter((e) => isVersionTag(e.tag));
+    if (new Set(versions.map((e) => e.tag)).size >= 2) {
+      addGroup(key, bucket.baseLabel, bucket.ext, "Multiple versions of the same installer or archive", versions);
+    }
+    const bySize = new Map<number, Array<{ node: StorageNode; tag: string }>>();
+    for (const e of bucket.entries) {
+      if (isVersionTag(e.tag)) continue;
+      const list = bySize.get(e.node.size);
+      if (list) list.push(e);
+      else bySize.set(e.node.size, [e]);
+    }
+    for (const [size, same] of bySize.entries()) {
+      if (same.length < 2) continue;
+      const reason = same.some((e) => COPY_TAGS.has(e.tag))
+        ? "Duplicate download or backup copy"
+        : "Same name and size in different folders";
+      addGroup(`${key}|${size}`, bucket.baseLabel, bucket.ext, reason, same);
+    }
   }
 
   groups.sort((a, b) => b.reclaimableBytes - a.reclaimableBytes);

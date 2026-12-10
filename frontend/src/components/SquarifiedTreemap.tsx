@@ -1,3 +1,4 @@
+import { L } from "../lib/i18n";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckSquare,
@@ -320,13 +321,13 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
               type="button"
               onClick={() => onZoomTo(breadcrumbs[breadcrumbs.length - 2])}
               className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
-              title="Zoom up one folder (Esc)"
+              title={L("Zoom up one folder (Esc)")}
             >
               <ZoomOut className="w-3.5 h-3.5" />
-              Up
+              {L("Up")}
             </button>
           )}
-          <nav aria-label="Disk map folder path" className="flex items-center gap-1 text-xs min-w-0">
+          <nav aria-label={L("Disk map folder path")} className="flex items-center gap-1 text-xs min-w-0">
             {breadcrumbs.map((crumb, idx) => {
               const isLast = idx === breadcrumbs.length - 1;
               return (
@@ -353,7 +354,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
           {/* Treemap vs Sunburst Toggle */}
           <div
             role="group"
-            aria-label="Visualization mode"
+            aria-label={L("Visualization mode")}
             className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-900/60"
           >
             <button
@@ -366,7 +367,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
-              Treemap
+              {L("Treemap")}
             </button>
             <button
               type="button"
@@ -378,14 +379,14 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
               }`}
             >
               <Disc className="w-3.5 h-3.5" />
-              Sunburst
+              {L("Sunburst")}
             </button>
           </div>
 
           {/* Threshold slider (Treemap mode) */}
           {visualMode === "treemap" && (
             <label className="hidden md:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span>Min</span>
+              <span>{L("Min")}</span>
               <input
                 type="range"
                 min={0.1}
@@ -404,7 +405,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
           {/* Color-by segmented control */}
           <div
             role="group"
-            aria-label="Disk map color mode"
+            aria-label={L("Disk map color mode")}
             className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-900/60"
           >
             {(
@@ -439,14 +440,14 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
         >
           {zoomNode.size <= 0 ? (
             <div className="flex flex-col items-center justify-center h-full text-sm text-slate-500 dark:text-slate-400 gap-2">
-              <p>This folder has no measurable files to display.</p>
+              <p>{L("This folder has no measurable files to display.")}</p>
               {canZoomOut && (
                 <button
                   type="button"
                   onClick={() => onZoomTo(rootTree)}
                   className="px-3 py-1.5 text-xs font-medium rounded bg-blue-600 text-white hover:bg-blue-700"
                 >
-                  Return to Root
+                  {L("Return to Root")}
                 </button>
               )}
             </div>
@@ -456,7 +457,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
               height={dims.height}
               className="block w-full h-full"
               role="img"
-              aria-label={`Nested cushion-shaded disk map for ${zoomNode.path}`}
+              aria-label={L("Nested cushion-shaded disk map for {path}", { path: zoomNode.path })}
             >
               <defs>
                 {/* Cushion-shading sheen overlay for tactile depth */}
@@ -779,7 +780,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                 height={dims.height}
                 className="block w-full h-full"
                 role="img"
-                aria-label={`Sunburst radial disk map for ${zoomNode.path}`}
+                aria-label={L("Sunburst radial disk map for {path}", { path: zoomNode.path })}
               >
                 <defs>
                   <pattern
@@ -897,7 +898,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                       textAnchor="middle"
                       className="fill-slate-400 text-[10px]"
                     >
-                      Click to zoom up
+                      {L("Click to zoom up")}
                     </text>
                   )}
                 </g>
@@ -939,7 +940,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                     className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    Ask AI
+                    {L("Ask AI")}
                   </button>
                   <button
                     type="button"
@@ -947,7 +948,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                     className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                   >
                     <Shield className="w-3.5 h-3.5" />
-                    {isPathExcluded(activeInspect.node.path, exclusions) ? "Protected" : "Keep"}
+                    {isPathExcluded(activeInspect.node.path, exclusions) ? L("Protected") : L("Keep")}
                   </button>
                   {activeInspect.node.safety !== "protected" &&
                     !isPathExcluded(activeInspect.node.path, exclusions) && (
@@ -961,7 +962,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                               : "border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                           }`}
                         >
-                          {isStaged(activeInspect.node.path) ? "Staged" : "Stage What-If"}
+                          {isStaged(activeInspect.node.path) ? L("Staged") : L("Stage What-If")}
                         </button>
                         <button
                           type="button"
@@ -969,7 +970,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                           className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                          Clean
+                          {L("Clean")}
                         </button>
                       </>
                     )}
@@ -979,7 +980,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
           ) : (
             <div className="flex flex-wrap items-center justify-between w-full gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span>
-                Click any folder block or ring to zoom in (Esc to zoom out). Stage items to preview What-If space savings live.
+                {L("Click any folder block or ring to zoom in (Esc to zoom out). Stage items to preview What-If space savings live.")}
               </span>
               <div className="flex flex-wrap items-center gap-3">
                 {colorMode === "category" &&
@@ -996,15 +997,15 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                   <>
                     <span className="inline-flex items-center gap-1.5 text-[11px]">
                       <span className="w-2.5 h-2.5 rounded-xs bg-blue-500" />
-                      Active &lt;30d
+                      {L("Active <30d")}
                     </span>
                     <span className="inline-flex items-center gap-1.5 text-[11px]">
                       <span className="w-2.5 h-2.5 rounded-xs bg-cyan-500" />
-                      Aging 30–180d
+                      {L("Aging 30 to 180d")}
                     </span>
                     <span className="inline-flex items-center gap-1.5 text-[11px]">
                       <span className="w-2.5 h-2.5 rounded-xs bg-amber-500" />
-                      Stale &gt;180d
+                      {L("Stale >180d")}
                     </span>
                   </>
                 )}
@@ -1028,9 +1029,9 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
       <div className="border-t border-slate-200 dark:border-slate-800">
         <div className="px-4 py-2.5 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 bg-slate-50/50 dark:bg-slate-900/30 border-b border-slate-200 dark:border-slate-800">
           <span className="font-medium text-slate-700 dark:text-slate-300">
-            Contents of {zoomNode.name} ({formatNumber(zoomNode.children?.length || 0)} direct entries)
+            {L("Contents of {name} ({count} items directly inside)", { name: zoomNode.name, count: formatNumber(zoomNode.children?.length || 0) })}
           </span>
-          <span className="font-mono tabular-nums">Total {formatBytes(zoomNode.size)}</span>
+          <span className="font-mono tabular-nums">{L("Total {size}", { size: formatBytes(zoomNode.size) })}</span>
         </div>
 
         <div className="overflow-x-auto">
@@ -1038,11 +1039,11 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 <th className="py-2 pl-4 pr-1 w-8"></th>
-                <th className="py-2 px-2 font-medium">Name</th>
-                <th className="py-2 px-2 font-medium hidden md:table-cell">Category · Safety</th>
-                <th className="py-2 px-2 font-medium text-right">Share</th>
-                <th className="py-2 px-2 font-medium text-right">Size</th>
-                <th className="py-2 pl-2 pr-4 font-medium text-right">Actions</th>
+                <th className="py-2 px-2 font-medium">{L("Name")}</th>
+                <th className="py-2 px-2 font-medium hidden md:table-cell">{L("Category · Safety")}</th>
+                <th className="py-2 px-2 font-medium text-right">{L("Share")}</th>
+                <th className="py-2 px-2 font-medium text-right">{L("Size")}</th>
+                <th className="py-2 pl-2 pr-4 font-medium text-right">{L("Actions")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-[13px]">
@@ -1068,7 +1069,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                         disabled={disabledStage}
                         onClick={() => onToggleStageTarget(toCleanupTarget(child))}
                         className="text-slate-400 hover:text-blue-600 disabled:opacity-25"
-                        title={staged ? "Remove from What-If preview" : "Stage for What-If space preview"}
+                        title={staged ? L("Remove from What-If preview") : L("Stage for What-If space preview")}
                       >
                         {staged ? (
                           <CheckSquare className="w-4 h-4 text-amber-600 dark:text-amber-400" />
@@ -1099,7 +1100,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                         )}
                         {excluded && (
                           <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 shrink-0">
-                            · Protected
+                            {L("· Protected")}
                           </span>
                         )}
                       </div>
@@ -1134,7 +1135,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                           type="button"
                           onClick={() => triggerAdvisor(child)}
                           className="p-1.5 rounded text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
-                          title="Ask AI Cleanup Advisor"
+                          title={L("Ask AI Cleanup Advisor")}
                         >
                           <Sparkles className="w-3.5 h-3.5" />
                         </button>
@@ -1146,7 +1147,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                               ? "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40"
                               : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
                           }`}
-                          title={excluded ? "Remove from Always Keep" : "Protect in Always Keep"}
+                          title={excluded ? L("Remove from Always Keep") : L("Protect in Always Keep")}
                         >
                           <Shield className="w-3.5 h-3.5" />
                         </button>
@@ -1155,7 +1156,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                             type="button"
                             onClick={() => onQueueCleanup([toCleanupTarget(child)])}
                             className="p-1.5 rounded text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-                            title="Queue for Cleanup Preview"
+                            title={L("Queue for Cleanup Preview")}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>

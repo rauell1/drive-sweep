@@ -21,7 +21,8 @@ def test_built_ui_bundle_exists_and_has_root():
 
 
 def test_navigation_areas_have_distinct_names():
-    names = re.findall(r'<nav[^>]*aria-label="([^"]+)"', APP_TSX)
+    names = re.findall(r'<nav[^>]*aria-label=(?:"([^"]+)"|\{L\("([^"]+)"\)\})', APP_TSX)
+    names = [a or b for a, b in names]
     assert len(names) >= 2 and len(set(names)) == len(names), names
 
 

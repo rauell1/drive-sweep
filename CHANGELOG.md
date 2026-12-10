@@ -6,6 +6,31 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-10
+
+### Fixed
+- **Faster first view after a scan.** The disk map appears as soon as the scan finishes; dev projects, large files and the copy search load in the background instead of holding it up.
+- **Copies and versions are more accurate.** Files that only share a name must now also be the same size to be listed. Several versions of one installer are still grouped, keeping the newest. The search no longer reads `node_modules` and similar build folders, and it runs without blocking the rest of the app.
+- **Large Files and Folders cover the whole scan,** not just the top few levels.
+- **Lighter startup.** The app asks for less at launch, and System & RAM refreshes only memory every 10 seconds instead of measuring every system folder again.
+- **The low-disk reminder and scheduled cleanup settings save again.** The old slider in Settings looked like it worked but never saved.
+- **No more sample text.** Some views showed made-up projects and savings before a scan; they now show real results or say that a scan is needed.
+
+### Added
+- **Bloat across all drives** is back in Explorer & Bloat, with Cancel, Refresh and "Select Likely Bloat".
+- **Show in File Explorer** on file rows, **Stop** during a cleanup, **Cancel** for the exact duplicate search, and **Open Diagnostics Log** in Settings.
+- **Before you start** notice on first launch, as in 0.8.
+
+### Safety
+- **Close App and Undo now ask first,** with what will happen and how much space is involved.
+- **The AI Advisor key is encrypted** with Windows (DPAPI), so only your Windows account on this PC can read it. Keys saved by older versions are encrypted the next time settings are saved.
+
+### Translations
+- **The whole interface is translated again** into Spanish, French, German and Portuguese, including about 420 phrases added in 0.9, and messages from the cleaning engine are translated again.
+
+### Accessibility
+- **Readable small text in dark mode** (contrast raised to at least 4.5:1) and labels on every field and drop-down. axe reports no WCAG 2.1 AA issues on any page in either theme.
+
 ## [0.9.1] - 2026-12-10
 
 ### Fixed
@@ -200,7 +225,8 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 ## 0.2.0 to 0.2.8 - 2026-11-15
 - First public release with Administrator mode and CI (0.2.0), then local only privacy guarantees, a SHA-256 verified updater, wider cache detection and interface polish.
 
-[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/rauell1/drive-sweep/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/rauell1/drive-sweep/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/rauell1/drive-sweep/compare/v0.8.7...v0.9.0
 [0.8.7]: https://github.com/rauell1/drive-sweep/compare/v0.8.6...v0.8.7

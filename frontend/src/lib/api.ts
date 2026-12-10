@@ -11,6 +11,7 @@ import type {
   SystemSpaceInfo,
   AdvisorTarget,
 } from "../types";
+import { translateServerResult } from "./i18n";
 import type { DetectedProject } from "./projectDetector";
 import type { FuzzyDuplicateGroup } from "./fuzzyDuplicates";
 
@@ -170,7 +171,7 @@ export async function callNative<T = unknown>(
   if (typeof fn !== "function") {
     throw new Error(`Native method '${method}' is not available.`);
   }
-  return (await fn(...args)) as T;
+  return translateServerResult((await fn(...args)) as T);
 }
 
 export async function fetchAppInfo(): Promise<AppInfoPayload> {
@@ -196,6 +197,10 @@ export async function fetchStorageTree(
 
 export async function fetchDevProjects(): Promise<DetectedProject[]> {
   return callNative("get_dev_projects", 200);
+}
+
+export async function fetchExplorerItems(): Promise<{ files: StorageNode[]; bloatDirs: StorageNode[] }> {
+  return callNative("get_explorer_items", 1500, 500);
 }
 
 export async function fetchFuzzyDuplicates(minSizeMb = 1): Promise<FuzzyDuplicateGroup[]> {

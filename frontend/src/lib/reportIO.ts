@@ -1,3 +1,4 @@
+import { L } from "./i18n";
 import type { CleanupTarget, SafetyTier, StorageCategory, StorageNode } from "../types";
 import { csvSafeCell, formatBytes } from "./format";
 
@@ -16,15 +17,15 @@ function classifyLocalCategory(path: string, ext: string, isDir: boolean): Stora
 function classifyLocalSafety(path: string, ext: string, isDir: boolean): { safety: SafetyTier; reason: string; isDevBloat: boolean } {
   const low = path.toLowerCase();
   if (low.includes("\\windows\\") || low.includes("\\program files")) {
-    return { safety: "protected", reason: "System folder", isDevBloat: false };
+    return { safety: "protected", reason: L("System folder"), isDevBloat: false };
   }
   if (isDir && /(^|[\\/])(node_modules|\.venv|venv|target|\.next|__pycache__|\.pytest_cache)$/.test(low)) {
-    return { safety: "safe", reason: "Rebuildable dev cache", isDevBloat: true };
+    return { safety: "safe", reason: L("Rebuildable dev cache"), isDevBloat: true };
   }
   if (/\.(tmp|temp|log|cache|bak)$/.test(ext)) {
-    return { safety: "safe", reason: "Temporary or cache file", isDevBloat: false };
+    return { safety: "safe", reason: L("Temporary or cache file"), isDevBloat: false };
   }
-  return { safety: "review", reason: "Review before deleting", isDevBloat: false };
+  return { safety: "review", reason: L("Review before deleting"), isDevBloat: false };
 }
 
 function getExt(name: string): string {

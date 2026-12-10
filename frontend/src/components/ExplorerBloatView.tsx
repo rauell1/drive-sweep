@@ -1,9 +1,12 @@
 import React, { useMemo, useState } from "react";
+import { AllDrivesBloatPanel } from "./AllDrivesBloatPanel";
+import { L } from "../lib/i18n";
 import {
   CheckSquare,
   Copy,
   File as FileIcon,
   Folder,
+  FolderOpen,
   Layers,
   Search,
   Shield,
@@ -36,38 +39,47 @@ interface ExplorerBloatViewProps {
   lang: AppLanguage;
   source: ActiveSource;
   tree: StorageNode;
-  nativeFuzzyGroups?: FuzzyDuplicateGroup[];
+  nativeFuzzyGroups?: FuzzyDuplicateGroup[] | null;
+  /** Largest files and cache folders across the whole scan (not just what the map keeps). */
+  nativeExplorer?: { files: StorageNode[]; bloatDirs: StorageNode[] } | null;
   exclusions: string[];
   stagedPaths: Set<string>;
   duplicates: DuplicateGroup[];
   duplicatesScanning: boolean;
+  onCancelDuplicates: () => void;
   duplicatesProgress: { hashed: number; total: number } | null;
   onScanDuplicates: (minSizeKb: number) => void;
   onAskAdvisor: (target: AdvisorTarget) => void;
   onToggleExclusion: (path: string) => void;
   onToggleStageTarget: (target: CleanupTarget) => void;
   onQueueCleanup: (targets: CleanupTarget[]) => void;
+  onOpenInExplorer: (path: string) => void;
 }
 
-type ExplorerSubTab = "largest" | "bloat" | "duplicates" | "fuzzy";
+const MAX_ROWS = 300;
+
+type ExplorerSubTab = "alldrives" | "largest" | "bloat" | "duplicates" | "fuzzy";
 
 export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
   lang,
   source,
   tree,
   nativeFuzzyGroups,
+  nativeExplorer,
   exclusions,
   stagedPaths,
   duplicates,
   duplicatesScanning,
+  onCancelDuplicates,
   duplicatesProgress,
   onScanDuplicates,
   onAskAdvisor,
   onToggleExclusion,
   onToggleStageTarget,
   onQueueCleanup,
+  onOpenInExplorer,
 }) => {
-  const [subTab, setSubTab] = useState<ExplorerSubTab>("largest");
+  const [subTab, setSubTab] = useState<ExplorerSubTab>(tree.id === "empty" ? "alldrives" : "largest");
   const [query, setQuery] = useState("");
   const [catFilter, setCatFilter] = useState<StorageCategory | "all">("all");
   const [minAgeDays, setMinAgeDays] = useState<number>(0);
@@ -77,11 +89,11 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
 
   const fuzzyGroups = useMemo(
     () =>
-      nativeFuzzyGroups && nativeFuzzyGroups.length > 0
-        ? nativeFuzzyGroups
-        : findFuzzyDuplicates(tree, exclusions, 1024 * 1024),
-    [nativeFuzzyGroups, tree, exclusions]
+      nativeFuzzyGroups ?? (source.kind === "local" ? [] : findFuzzyDuplicates(tree, exclusions, 1024 * 1024)),
+    [nativeFuzzyGroups, source.kind, tree, exclusions]
   );
+
+  const fuzzyLoading = nativeFuzzyGroups === null && source.kind === "local" && tree.id !== "empty";
 
   const fuzzyReclaimableTotal = useMemo(
     () => fuzzyGroups.reduce((acc, g) => acc + g.reclaimableBytes, 0),
@@ -89,6 +101,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
   );
 
   const { allFiles, bloatDirs } = useMemo(() => {
+    if (nativeExplorer) return { allFiles: nativeExplorer.files, bloatDirs: nativeExplorer.bloatDirs };
     const files: StorageNode[] = [];
     const dirs: StorageNode[] = [];
 
@@ -106,7 +119,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
     }
     walk(tree);
     return { allFiles: files, bloatDirs: dirs };
-  }, [tree]);
+  }, [tree, nativeExplorer]);
 
   const filteredItems = useMemo(() => {
     const base = subTab === "bloat" ? bloatDirs : allFiles;
@@ -124,7 +137,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
     else if (sortBy === "name") list.sort((a, b) => a.name.localeCompare(b.name));
     else list.sort((a, b) => b.size - a.size);
 
-    return list.slice(0, 150);
+    return list.slice(0, MAX_ROWS);
   }, [subTab, bloatDirs, allFiles, query, catFilter, minAgeDays, sortBy]);
 
   const itemByPath = useMemo(() => {
@@ -148,7 +161,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
             path: c.path,
             sizeBytes: c.sizeBytes,
             safety: c.safety,
-            reason: `Exact SHA-256 duplicate (${g.hashShort})`,
+            reason: L("Exact SHA-256 duplicate ({hashShort})", { hashShort: g.hashShort }),
           });
         }
       }
@@ -224,7 +237,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
             {t(lang, "explorerTitle")}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Search large files, stale build directories, exact SHA-256 duplicates, and versioned/copy clones inside {source.label}.
+            {L("Large files, rebuildable caches, exact duplicates and copies in {place}, plus bloat across all drives.", { place: source.label })}
           </p>
         </div>
 
@@ -232,6 +245,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
         <div className="inline-flex flex-wrap rounded-md border border-slate-200 dark:border-slate-700 p-0.5 bg-white dark:bg-[#111827]">
           {(
             [
+              ["alldrives", L("All-Drives Bloat")],
               ["largest", `${t(lang, "largestFiles")} (${formatNumber(allFiles.length)})`],
               ["bloat", `${t(lang, "devCacheBloat")} (${formatNumber(bloatDirs.length)})`],
               ["duplicates", `${t(lang, "exactDuplicates")} (${duplicates.length})`],
@@ -254,7 +268,14 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
         </div>
       </div>
 
-      {subTab === "largest" || subTab === "bloat" ? (
+      {subTab === "alldrives" ? (
+        <AllDrivesBloatPanel
+          exclusions={exclusions}
+          onQueueCleanup={onQueueCleanup}
+          onToggleExclusion={onToggleExclusion}
+          onOpenInExplorer={onOpenInExplorer}
+        />
+      ) : subTab === "largest" || subTab === "bloat" ? (
         <>
           {/* Filter Bar */}
           <div className="flex flex-wrap items-center gap-2.5 border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] px-3 py-2.5">
@@ -264,7 +285,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search file names, extensions, or folder paths..."
+                placeholder={L("Search file names, extensions, or folder paths...")}
                 className="w-full bg-transparent text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
               />
             </div>
@@ -272,10 +293,10 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
             <select
               value={catFilter}
               onChange={(e) => setCatFilter(e.target.value as StorageCategory | "all")}
-              aria-label="Filter by category"
+              aria-label={L("Filter by category")}
               className="px-2.5 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200"
             >
-              <option value="all">All Categories</option>
+              <option value="all">{L("All Categories")}</option>
               {(Object.keys(CATEGORY_META) as StorageCategory[]).map((cat) => (
                 <option key={cat} value={cat}>
                   {CATEGORY_META[cat].label}
@@ -286,24 +307,24 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
             <select
               value={minAgeDays}
               onChange={(e) => setMinAgeDays(Number(e.target.value))}
-              aria-label="Filter by age"
+              aria-label={L("Filter by age")}
               className="px-2.5 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200"
             >
-              <option value={0}>Any Age</option>
-              <option value={30}>&gt; 30 days untouched</option>
-              <option value={90}>&gt; 90 days untouched</option>
-              <option value={180}>&gt; 180 days untouched</option>
+              <option value={0}>{L("Any Age")}</option>
+              <option value={30}>{L("> 30 days untouched")}</option>
+              <option value={90}>{L("> 90 days untouched")}</option>
+              <option value={180}>{L("> 180 days untouched")}</option>
             </select>
 
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as "size" | "age" | "name")}
-              aria-label="Sort results"
+              aria-label={L("Sort results")}
               className="px-2.5 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200"
             >
-              <option value="size">Sort: Largest First</option>
-              <option value="age">Sort: Oldest First</option>
-              <option value="name">Sort: Name (A–Z)</option>
+              <option value="size">{L("Sort: Largest First")}</option>
+              <option value="age">{L("Sort: Oldest First")}</option>
+              <option value="name">{L("Sort: Name (A to Z)")}</option>
             </select>
           </div>
 
@@ -311,7 +332,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
           <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] overflow-hidden">
             {filteredItems.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                No entries match your active filters.
+                {L("No entries match your active filters.")}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -319,11 +340,11 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       <th className="py-2.5 pl-4 pr-2 w-8"></th>
-                      <th className="py-2.5 px-2 font-medium">Item &amp; Path</th>
-                      <th className="py-2.5 px-2 font-medium hidden md:table-cell">Category · Safety</th>
-                      <th className="py-2.5 px-2 font-medium text-right hidden sm:table-cell">Age</th>
-                      <th className="py-2.5 px-2 font-medium text-right">Size</th>
-                      <th className="py-2.5 pl-2 pr-4 font-medium text-right">Actions</th>
+                      <th className="py-2.5 px-2 font-medium">{L("Item & Path")}</th>
+                      <th className="py-2.5 px-2 font-medium hidden md:table-cell">{L("Category · Safety")}</th>
+                      <th className="py-2.5 px-2 font-medium text-right hidden sm:table-cell">{L("Age")}</th>
+                      <th className="py-2.5 px-2 font-medium text-right">{L("Size")}</th>
+                      <th className="py-2.5 pl-2 pr-4 font-medium text-right">{L("Actions")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-[13px]">
@@ -347,7 +368,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                               disabled={disabled}
                               onClick={() => togglePath(item.path, disabled)}
                               className="text-slate-500 dark:text-slate-400 hover:text-blue-600 disabled:opacity-30"
-                              aria-label={`Select ${item.name}`}
+                              aria-label={L("Select {name}", { name: item.name })}
                             >
                               {checked ? (
                                 <CheckSquare className="w-4 h-4 text-blue-600 dark:text-blue-400" />
@@ -368,7 +389,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                                   {item.name}
                                   {excluded && (
                                     <span className="ml-1.5 text-[11px] font-normal text-amber-600 dark:text-amber-400">
-                                      · Always Keep
+                                      {L("· Always Keep")}
                                     </span>
                                   )}
                                 </div>
@@ -413,8 +434,8 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                                   }`}
                                   title={
                                     stagedPaths.has(normPath(item.path))
-                                      ? "Remove from What-If Preview"
-                                      : "Stage in What-If Space Preview"
+                                      ? L("Remove from What-If Preview")
+                                      : L("Stage in What-If Space Preview")
                                   }
                                 >
                                   <Layers className="w-3.5 h-3.5" />
@@ -438,9 +459,18 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                                   })
                                 }
                                 className="p-1.5 rounded text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
-                                title="Ask AI Cleanup Advisor"
+                                title={L("Ask AI Cleanup Advisor")}
                               >
                                 <Sparkles className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenInExplorer(item.path)}
+                                title={L("Show in File Explorer")}
+                                aria-label={L("Show in File Explorer")}
+                                className="p-1.5 rounded text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40"
+                              >
+                                <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
                               </button>
                               <button
                                 type="button"
@@ -450,7 +480,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                                     ? "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40"
                                     : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
                                 }`}
-                                title={excluded ? "Remove from Always Keep" : "Protect in Always Keep"}
+                                title={excluded ? L("Remove from Always Keep") : L("Protect in Always Keep")}
                               >
                                 <Shield className="w-3.5 h-3.5" />
                               </button>
@@ -471,24 +501,20 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] px-4 py-3">
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <label className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-300">
-                <span>Minimum file size</span>
+                <span>{L("Minimum file size")}</span>
                 <select
                   value={dupMinKb}
                   onChange={(e) => setDupMinKb(Number(e.target.value))}
                   className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono"
                 >
-                  <option value={10}>10 KB</option>
-                  <option value={100}>100 KB</option>
-                  <option value={1024}>1 MB</option>
-                  <option value={10240}>10 MB</option>
+                  <option value={10}>{"10 KB"}</option>
+                  <option value={100}>{"100 KB"}</option>
+                  <option value={1024}>{"1 MB"}</option>
+                  <option value={10240}>{"10 MB"}</option>
                 </select>
               </label>
               <span className="text-slate-400 hidden sm:inline">
-                {source.kind === "local"
-                  ? "Hashes candidate files locally in your browser using WebCrypto SHA-256."
-                  : source.kind === "import"
-                    ? "Imported reports do not include raw file contents for cryptographic hashing."
-                    : "Computes exact SHA-256 duplicate groups across the demo drive."}
+                {L("Compares the contents of same-size files on this PC, so only true copies are listed.")}
               </span>
             </div>
 
@@ -499,7 +525,16 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                   onClick={selectRedundantDuplicates}
                   className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
-                  Select Extra Copies
+                  {L("Select Extra Copies")}
+                </button>
+              )}
+              {duplicatesScanning && (
+                <button
+                  type="button"
+                  onClick={onCancelDuplicates}
+                  className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                >
+                  {L("Cancel")}
                 </button>
               )}
               <button
@@ -509,7 +544,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 transition-colors"
               >
                 <Copy className="w-3.5 h-3.5" />
-                {duplicatesScanning ? "Hashing..." : "Find Exact Duplicates"}
+                {duplicatesScanning ? L("Hashing...") : L("Find Exact Duplicates")}
               </button>
             </div>
           </div>
@@ -518,7 +553,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
             <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] px-4 py-3 text-xs">
               <div className="flex justify-between mb-1.5">
                 <span className="text-slate-700 dark:text-slate-300 font-medium">
-                  Computing SHA-256 checksums locally...
+                  {L("Computing SHA-256 checksums locally...")}
                 </span>
                 <span className="font-mono tabular-nums text-slate-500">
                   {duplicatesProgress.hashed} / {duplicatesProgress.total}
@@ -542,10 +577,10 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
           {duplicates.length === 0 && !duplicatesScanning ? (
             <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] p-10 text-center">
               <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
-                No duplicate scan results yet
+                {L("No duplicate scan results yet")}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Click &ldquo;Find Exact Duplicates&rdquo; to compare files by byte size and SHA-256 digest.
+                {L("Click \"Find Exact Duplicates\" to compare files by byte size and SHA-256 digest.")}
               </p>
             </div>
           ) : (
@@ -562,15 +597,15 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                       </span>
                       <span className="text-slate-400">·</span>
                       <span className="font-mono text-slate-500 dark:text-slate-400">
-                        sha256:{group.hashShort}
+                        {L("sha256:{hashShort}", { hashShort: group.hashShort })}
                       </span>
                       <span className="text-slate-400">·</span>
                       <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                        {group.copyCount} copies × {formatBytes(group.sizeBytes)}
+                        {L("{copyCount} copies × {sizeBytes}", { copyCount: group.copyCount, sizeBytes: formatBytes(group.sizeBytes) })}
                       </span>
                     </div>
                     <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
-                      Reclaim {formatBytes(group.reclaimableBytes)}
+                      {L("Reclaim {reclaimableBytes}", { reclaimableBytes: formatBytes(group.reclaimableBytes) })}
                     </span>
                   </div>
 
@@ -601,10 +636,10 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                                 {copy.path}
                               </div>
                               <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                Modified {copy.modifiedAt}
+                                {L("Modified {modifiedAt}", { modifiedAt: copy.modifiedAt })}
                                 {copy.keepRecommended && (
                                   <span className="ml-2 font-medium text-emerald-600 dark:text-emerald-400">
-                                    · Recommended to keep (newest)
+                                    {L("· Recommended to keep (newest)")}
                                   </span>
                                 )}
                               </div>
@@ -624,7 +659,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                               })
                             }
                             className="p-1.5 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 shrink-0"
-                            title="Ask AI Cleanup Advisor"
+                            title={L("Ask AI Cleanup Advisor")}
                           >
                             <Sparkles className="w-3.5 h-3.5" />
                           </button>
@@ -638,20 +673,22 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
           )}
         </div>
       ) : (
-        /* Versioned & Copy Clones Sub-view (works on Demo, Local, and Imported reports) */
+        /* Versioned & Copy Clones Sub-view */
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] px-4 py-3 text-xs">
             <div className="space-y-0.5">
               <div className="font-semibold text-slate-900 dark:text-slate-100">
-                {fuzzyGroups.length} versioned or copy clone {fuzzyGroups.length === 1 ? "group" : "groups"} detected
+                {fuzzyGroups.length === 1
+                  ? L("1 group of copies or versions found")
+                  : L("{count} groups of copies or versions found", { count: formatNumber(fuzzyGroups.length) })}
                 {fuzzyReclaimableTotal > 0 && (
                   <span className="ml-2 font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-                    · {formatBytes(fuzzyReclaimableTotal)} reclaimable
+                    · {L("{size} reclaimable", { size: formatBytes(fuzzyReclaimableTotal) })}
                   </span>
                 )}
               </div>
               <div className="text-slate-500 dark:text-slate-400">
-                Catches superseded installers (<span className="font-mono">_v10.8</span> vs <span className="font-mono">_v11.0</span>), browser <span className="font-mono">(1)</span> duplicates, and <span className="font-mono">_Copy / _backup</span> files instantly across all scan sources.
+                {L("Finds older installer versions (such as _v10.8 next to _v11.0), browser copies such as (1), and _copy or _backup files.")}
               </div>
             </div>
             {fuzzyGroups.length > 0 && (
@@ -660,7 +697,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                 onClick={selectOlderFuzzyClones}
                 className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
               >
-                Select Older &amp; Copy Clones
+                {L("Select Older & Copy Clones")}
               </button>
             )}
           </div>
@@ -668,10 +705,12 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
           {fuzzyGroups.length === 0 ? (
             <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] p-10 text-center">
               <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
-                No versioned or copy clones found in {source.label}
+                {fuzzyLoading
+                  ? L("Still looking for copies and older versions...")
+                  : L("No copies or older versions found in {place}", { place: source.label })}
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Try switching to Demo C:\, Demo D:\, or loading the sample full-drive report to inspect versioned installer and download clone detection.
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                {L("Listed here: browser copies such as \"setup (1).exe\", backups such as \"report_backup.pdf\", and several versions of one installer. Files that only share a name must also be the same size.")}
               </p>
             </div>
           ) : (
@@ -688,10 +727,10 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                         <span className="font-mono lowercase text-slate-500">{group.ext}</span>
                       </span>
                       <span className="text-slate-400">·</span>
-                      <span className="text-slate-500 dark:text-slate-400">{group.reason}</span>
+                      <span className="text-slate-500 dark:text-slate-400">{L(group.reason)}</span>
                     </div>
                     <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
-                      Reclaim {formatBytes(group.reclaimableBytes)}
+                      {L("Reclaim {reclaimableBytes}", { reclaimableBytes: formatBytes(group.reclaimableBytes) })}
                     </span>
                   </div>
 
@@ -711,7 +750,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                               disabled={excluded}
                               onClick={() => togglePath(item.path, excluded)}
                               className="text-slate-500 hover:text-blue-600 disabled:opacity-30"
-                              aria-label={`Select ${item.name}`}
+                              aria-label={L("Select {name}", { name: item.name })}
                             >
                               {checked ? (
                                 <CheckSquare className="w-4 h-4 text-blue-600 dark:text-blue-400" />
@@ -729,11 +768,11 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                               <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
                                 {middleTruncatePath(item.path, 66)}
                                 <span className="ml-2 font-sans">
-                                  · {item.ageDays}d old
+                                  {L("· {ageDays}d old", { ageDays: item.ageDays })}
                                 </span>
                                 {item.keepRecommended && (
                                   <span className="ml-2 font-sans font-medium text-emerald-600 dark:text-emerald-400">
-                                    · Keep (Newest)
+                                    {L("· Keep (Newest)")}
                                   </span>
                                 )}
                               </div>
@@ -762,7 +801,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                                     ? "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50"
                                     : "text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40"
                                 }`}
-                                title={staged ? "Remove from What-If Preview" : "Stage in What-If Preview"}
+                                title={staged ? L("Remove from What-If Preview") : L("Stage in What-If Preview")}
                               >
                                 <Layers className="w-3.5 h-3.5" />
                               </button>
@@ -782,7 +821,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                                 })
                               }
                               className="p-1.5 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40"
-                              title="Ask AI Cleanup Advisor"
+                              title={L("Ask AI Cleanup Advisor")}
                             >
                               <Sparkles className="w-3.5 h-3.5" />
                             </button>
@@ -802,7 +841,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
         <div className="fixed bottom-4 left-4 right-4 lg:left-[276px] z-20 flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-sm shadow-lg">
           <div className="text-xs">
             <span className="font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-              {selectedTargets.length} items selected
+              {L("{length} items selected", { length: selectedTargets.length })}
             </span>
             <span className="mx-2 text-slate-300 dark:text-slate-700">·</span>
             <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import os
 from pathlib import Path
 
 from app.api import DriveSweepAPI
@@ -90,3 +91,91 @@ def test_ai_advisor_is_opt_in_by_default(tmp_path: Path, monkeypatch):
     assert saved["ok"] is True
     assert saved["ai_advisor_enabled"] is True
     assert saved["ai_provider"] == "ollama"
+
+
+def test_fuzzy_duplicates_need_matching_size_unless_versions():
+    from app.scanner import group_fuzzy_duplicates
+
+    mb = 1024 * 1024
+    old, new = 1_600_000_000.0, 1_700_000_000.0
+    groups = group_fuzzy_duplicates(
+        [
+            # Same name, different size: different files, never grouped.
+            ("C:\\AppA\\resources", "app.asar", 5 * mb, old),
+            ("C:\\AppB\\resources", "app.asar", 7 * mb, new),
+            # Browser copy with the same size: grouped, the original is kept.
+            ("C:\\Users\\me\\Downloads", "setup.exe", 3 * mb, old),
+            ("C:\\Users\\me\\Downloads", "setup (1).exe", 3 * mb, new),
+            # Two versions of one installer: grouped, the newest is kept.
+            ("C:\\Users\\me\\Downloads", "Tool_v1.0.exe", 4 * mb, old),
+            ("C:\\Users\\me\\Downloads", "Tool_v2.0.exe", 6 * mb, new),
+            # Files inside rebuildable caches are left alone.
+            ("C:\\code\\web\\node_modules\\x", "bundle.js", 2 * mb, old),
+            ("C:\\code\\api\\node_modules\\x", "bundle.js", 2 * mb, new),
+        ]
+    )
+    by_label = {g["baseLabel"]: g for g in groups}
+    assert set(by_label) == {"setup", "tool"}
+    setup = by_label["setup"]
+    assert [i["name"] for i in setup["items"] if i["keepRecommended"]] == ["setup.exe"]
+    assert setup["reclaimableBytes"] == 3 * mb
+    tool = by_label["tool"]
+    assert [i["name"] for i in tool["items"] if i["keepRecommended"]] == ["Tool_v2.0.exe"]
+
+
+def test_explorer_items_cover_the_whole_scan(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DRIVESWEEP_DATA_DIR", str(tmp_path / "appdata"))
+    root = tmp_path / "drive"
+    deep = root / "a" / "b" / "c" / "d" / "e" / "f"
+    deep.mkdir(parents=True)
+    (deep / "huge_video.mp4").write_bytes(b"V" * 3_000_000)
+    for i in range(120):  # crowd the top level so the map's 80-item cut leaves the deep file out
+        (root / f"small{i}.txt").write_bytes(b"s" * (5000 + i))
+    cache = root / "proj" / "node_modules" / "dep" / "node_modules"
+    cache.mkdir(parents=True)
+    (cache / "x.js").write_bytes(b"j" * 10_000)
+
+    api = DriveSweepAPI()
+    api.start_drive_scan(str(root), force=True)
+    assert _wait_scan(api)["status"] == "done"
+    items = api.get_explorer_items(file_limit=50)
+    assert items["files"][0]["name"] == "huge_video.mp4"
+    assert items["files"][0]["category"] == "media"
+    assert len(items["files"]) == 50
+    # Only the outer node_modules is listed, not the one nested inside it.
+    assert [d["name"] for d in items["bloatDirs"]] == ["node_modules"]
+    assert items["bloatDirs"][0]["path"].endswith(os.path.join("proj", "node_modules"))
+
+
+def test_ai_key_is_sealed_on_disk_and_plain_keys_still_load(tmp_path, monkeypatch):
+    import json
+
+    from app import storage
+
+    monkeypatch.setattr(storage, "get_app_data_dir", lambda: tmp_path)
+    # A plain key from an older version still loads.
+    (tmp_path / "settings.json").write_text(json.dumps({"ai_api_key": "AIza-old"}), encoding="utf-8")
+    assert storage.load_settings()["ai_api_key"] == "AIza-old"
+
+    # Saving seals it with DPAPI when available; reading gives the key back either way.
+    monkeypatch.setattr(storage, "_dpapi", lambda data, protect: data[::-1])
+    storage.set_ai_settings(True, "gemini", "AIza-new")
+    on_disk = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["ai_api_key"]
+    assert on_disk.startswith("dpapi:") and "AIza-new" not in on_disk
+    assert storage.load_settings()["ai_api_key"] == "AIza-new"
+
+    # A key sealed for another Windows user cannot be opened and reads as not set.
+    monkeypatch.setattr(storage, "_dpapi", lambda data, protect: None)
+    assert storage.load_settings()["ai_api_key"] == ""
+
+
+def test_real_dpapi_round_trip_on_windows():
+    import pytest
+
+    from app import storage
+
+    if os.name != "nt":
+        pytest.skip("DPAPI is Windows only")
+    sealed = storage._protect_secret("AIza-test")
+    assert sealed.startswith("dpapi:")
+    assert storage._unprotect_secret(sealed) == "AIza-test"

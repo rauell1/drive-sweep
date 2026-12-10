@@ -1,6 +1,9 @@
+import { ReminderSettings } from "./ReminderSettings";
+import { L } from "../lib/i18n";
 import React, { useState } from "react";
 import {
   Download,
+  FileText,
   FolderOpen,
   History,
   Plus,
@@ -52,7 +55,7 @@ export const ExclusionsView: React.FC<ExclusionsViewProps> = ({
           {t(lang, "exclusionsTitle")}
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-          Any file or folder matching these paths is automatically blocked from Quick Clean, Explorer, Treemap, Dev Projects, and duplicate cleanups.
+          {L("Any file or folder matching these paths is automatically blocked from Quick Clean, Explorer, Treemap, Dev Projects, and duplicate cleanups.")}
         </p>
       </div>
 
@@ -64,8 +67,8 @@ export const ExclusionsView: React.FC<ExclusionsViewProps> = ({
           type="text"
           value={newPath}
           onChange={(e) => setNewPath(e.target.value)}
-          aria-label="Folder or file path to protect"
-          placeholder="Add a protected folder or file path (e.g. C:\Users\You\Videos)..."
+          aria-label={L("Folder or file path to protect")}
+          placeholder={L("Add a protected folder or file path (e.g. C:\\Users\\You\\Videos)...")}
           className="flex-1 min-w-[220px] px-3 py-1.5 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
         />
         {onPickFolder && (
@@ -75,7 +78,7 @@ export const ExclusionsView: React.FC<ExclusionsViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
           >
             <FolderOpen className="w-3.5 h-3.5" />
-            Browse...
+            {L("Browse...")}
           </button>
         )}
         <button
@@ -83,19 +86,19 @@ export const ExclusionsView: React.FC<ExclusionsViewProps> = ({
           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded bg-blue-600 text-white hover:bg-blue-700 transition-colors"
         >
           <Plus className="w-3.5 h-3.5" />
-          Protect Path
+          {L("Protect Path")}
         </button>
       </form>
 
       <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] overflow-hidden">
         <div className="px-4 py-2.5 bg-slate-50/70 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200">
-          Protected Paths ({exclusions.length})
+          {L("Protected Paths ({length})", { length: exclusions.length })}
         </div>
 
         {exclusions.length === 0 ? (
           <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
             <Shield className="w-6 h-6 mx-auto mb-2 text-slate-400" />
-            No custom exclusions added yet. Click the shield icon on any file, folder, or treemap tile to protect it.
+            {L("No custom exclusions added yet. Click the shield icon on any file, folder, or treemap tile to protect it.")}
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
@@ -116,7 +119,7 @@ export const ExclusionsView: React.FC<ExclusionsViewProps> = ({
                   className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 shrink-0"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  Remove
+                  {L("Remove")}
                 </button>
               </div>
             ))}
@@ -157,9 +160,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             {t(lang, "historyTitle")}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Local cleanup audit log stored on this PC ·{" "}
+            {L("Every cleanup is logged on this PC.")}{" "}
             <span className="font-mono tabular-nums font-medium text-emerald-600 dark:text-emerald-400">
-              {formatBytes(lifetimeFreed)} total reclaimed
+              {L("{lifetimeFreed} total reclaimed", { lifetimeFreed: formatBytes(lifetimeFreed) })}
             </span>
           </p>
         </div>
@@ -170,7 +173,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               onClick={onOpenRecycleBin}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
             >
-              Open Recycle Bin
+              {L("Open Recycle Bin")}
             </button>
           )}
           {history.length > 0 && (
@@ -180,7 +183,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              Clear Log
+              {L("Clear Log")}
             </button>
           )}
         </div>
@@ -190,7 +193,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         {history.length === 0 ? (
           <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
             <History className="w-6 h-6 mx-auto mb-2 text-slate-400" />
-            No cleanup activity recorded yet. Run Quick Clean or remove items from the Treemap or Explorer to log them here.
+            {L("No cleanup activity recorded yet. Run Quick Clean or remove items from the Treemap or Explorer to log them here.")}
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
@@ -217,7 +220,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
                     <div className="flex items-center gap-2.5">
                       <span className="font-mono tabular-nums text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                        {entry.mode === "restore" ? "Restored" : formatBytes(entry.freedBytes)}
+                        {entry.mode === "restore" ? L("Restored") : formatBytes(entry.freedBytes)}
                       </span>
                       {undoInfo && entry.demoTimestamp && (
                         <button
@@ -226,7 +229,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60"
                         >
                           <RotateCcw className="w-3 h-3" />
-                          Undo ({undoInfo.size_human})
+                          {L("Undo ({sizeHuman})", { sizeHuman: undoInfo.size_human })}
                         </button>
                       )}
                     </div>
@@ -234,7 +237,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   {entry.items.length > 0 && (
                     <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
                       {entry.items.slice(0, 3).join(" · ")}
-                      {entry.items.length > 3 ? ` · +${entry.items.length - 3} more` : ""}
+                      {entry.items.length > 3 ? ` · ${L("+{count} more", { count: entry.items.length - 3 })}` : ""}
                     </div>
                   )}
                 </div>
@@ -288,6 +291,8 @@ interface SettingsViewProps {
   onCheckForUpdates: () => void;
   onInstallUpdate: () => void;
   onOpenDataDir: () => void;
+  onOpenLog: () => void;
+  onMessage: (tone: "success" | "warning" | "error", title: string, detail?: string) => void;
   onSaveAiConfig: (cfg: {
     enabled: boolean;
     provider: "gemini" | "ollama";
@@ -315,6 +320,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onCheckForUpdates,
   onInstallUpdate,
   onOpenDataDir,
+  onOpenLog,
+  onMessage,
   onSaveAiConfig,
 }) => {
   const [aiEnabled, setAiEnabled] = useState(aiConfig.enabled);
@@ -344,7 +351,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {t(settings.language, "settingsTitle")}
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-          DriveSweep v{appVersion} · All preferences, exclusions, cleanup logs, and snapshots stay privately on your PC.
+          {L("DriveSweep v{appVersion} · All preferences, exclusions, cleanup logs, and snapshots stay privately on your PC.", { appVersion: appVersion })}
         </p>
       </div>
 
@@ -352,7 +359,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] divide-y divide-slate-200 dark:divide-slate-800">
         <div className="px-4 py-3 flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
           <Sliders className="w-4 h-4 text-blue-500" />
-          Workspace Preferences
+          {L("Workspace Preferences")}
         </div>
 
         <div className="p-4 flex items-center justify-between gap-4">
@@ -361,7 +368,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {t(settings.language, "appearance")}
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400">
-              Switch between high-contrast Light and Dark themes.
+              {L("Switch between high-contrast Light and Dark themes.")}
             </div>
           </div>
           <div className="inline-flex rounded border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-900">
@@ -388,49 +395,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {t(settings.language, "language")}
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400">
-              Switches workspace navigation and controls across 5 languages.
+              {L("Switches workspace navigation and controls across 5 languages.")}
             </div>
           </div>
           <select
-            aria-label="Language"
+            aria-label={L("Language")}
             value={settings.language}
             onChange={(e) => onUpdateSettings({ language: e.target.value as AppLanguage })}
             className="px-2.5 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
           >
-            <option value="en">English (EN)</option>
-            <option value="es">Español (ES)</option>
-            <option value="fr">Français (FR)</option>
-            <option value="de">Deutsch (DE)</option>
-            <option value="pt">Português (PT)</option>
+            <option value="en">{"English (EN)"}</option>
+            <option value="es">{"Español (ES)"}</option>
+            <option value="fr">{"Français (FR)"}</option>
+            <option value="de">{"Deutsch (DE)"}</option>
+            <option value="pt">{"Português (PT)"}</option>
           </select>
         </div>
 
-        <div className="p-4 flex items-center justify-between gap-4">
-          <div>
-            <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              Low Disk Alert Threshold
-            </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Highlight drives when free capacity falls below this percentage.
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="range"
-              aria-label="Low disk alert threshold percentage"
-              min={5}
-              max={35}
-              step={1}
-              value={settings.lowDiskThresholdPct}
-              onChange={(e) => onUpdateSettings({ lowDiskThresholdPct: Number(e.target.value) })}
-              className="w-28 accent-blue-600"
-            />
-            <span className="font-mono tabular-nums text-xs text-slate-700 dark:text-slate-300 w-10 text-right">
-              {settings.lowDiskThresholdPct}%
-            </span>
-          </div>
-        </div>
       </div>
+
+      <ReminderSettings onSaved={(pct) => onUpdateSettings({ lowDiskThresholdPct: pct })} onMessage={onMessage} />
 
       {/* Opt-in AI Cleanup Advisor */}
       <form
@@ -440,7 +424,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
             <Sparkles className="w-4 h-4 text-blue-500" />
-            AI Cleanup Advisor (Optional, Off by Default)
+            {L("AI Cleanup Advisor (Optional, Off by Default)")}
           </div>
           <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200">
             <input
@@ -449,7 +433,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onChange={(e) => setAiEnabled(e.target.checked)}
               className="accent-blue-600"
             />
-            Enable Advisor
+            {L("Enable Advisor")}
           </label>
         </div>
 
@@ -457,27 +441,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Provider
+                {L("Provider")}
               </label>
               <select
-                aria-label="AI Provider"
+                aria-label={L("AI Provider")}
                 value={aiProvider}
                 onChange={(e) => setAiProvider(e.target.value as "gemini" | "ollama")}
                 className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
               >
-                <option value="gemini">Google Gemini API (BYOK)</option>
-                <option value="ollama">Local Ollama (100% Offline)</option>
+                <option value="gemini">{L("Google Gemini API (BYOK)")}</option>
+                <option value="ollama">{L("Local Ollama (100% Offline)")}</option>
               </select>
             </div>
 
             {aiProvider === "gemini" ? (
               <div>
                 <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Gemini Model
+                  {L("Gemini Model")}
                 </label>
                 <input
                   type="text"
                   value={aiModel}
+                  aria-label={L("Gemini Model")}
                   onChange={(e) => setAiModel(e.target.value)}
                   className="w-full px-2.5 py-1.5 font-mono rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                 />
@@ -485,11 +470,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ) : (
               <div>
                 <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Ollama Model
+                  {L("Ollama Model")}
                 </label>
                 <input
                   type="text"
                   value={ollamaModel}
+                  aria-label={L("Ollama Model")}
                   onChange={(e) => setOllamaModel(e.target.value)}
                   className="w-full px-2.5 py-1.5 font-mono rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                 />
@@ -500,11 +486,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {aiProvider === "gemini" ? (
             <div>
               <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Gemini API Key {aiConfig.apiKeySet ? "(saved locally — leave blank to keep)" : ""}
+                {L("Gemini API Key")} {aiConfig.apiKeySet ? L("(saved on this PC; leave blank to keep it)") : ""}
               </label>
               <input
                 type="password"
                 value={apiKeyInput}
+                aria-label={L("Gemini API Key")}
                 onChange={(e) => setApiKeyInput(e.target.value)}
                 placeholder={aiConfig.apiKeySet ? "••••••••••••••••" : "AIza..."}
                 className="w-full px-2.5 py-1.5 font-mono rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
@@ -513,11 +500,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ) : (
             <div>
               <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Local Ollama URL (localhost only)
+                {L("Local Ollama URL (localhost only)")}
               </label>
               <input
                 type="text"
                 value={ollamaUrl}
+                aria-label={L("Local Ollama URL (localhost only)")}
                 onChange={(e) => setOllamaUrl(e.target.value)}
                 className="w-full px-2.5 py-1.5 font-mono rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
               />
@@ -526,13 +514,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="flex items-center justify-between pt-1">
             <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              Only path, filename, size, and age metadata are ever sent when you click Ask AI.
+              {L("Only path, filename, size, and age metadata are ever sent when you click Ask AI.")}
             </span>
             <button
               type="submit"
               className="px-3.5 py-1.5 text-xs font-semibold rounded bg-blue-600 text-white hover:bg-blue-700"
             >
-              Save AI Settings
+              {L("Save AI Settings")}
             </button>
           </div>
         </div>
@@ -543,10 +531,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              Updates &amp; Local Storage
+              {L("Updates & Local Storage")}
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
-              {snapshotCount} snapshots · {aiCacheCount} cached AI explanations
+              {L("{snapshotCount} snapshots · {aiCacheCount} cached AI explanations", { snapshotCount: snapshotCount, aiCacheCount: aiCacheCount })}
             </div>
             <div className="text-[11px] font-mono text-slate-400 mt-0.5 truncate max-w-md">
               {dataDir}
@@ -577,7 +565,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onChange={(e) => onToggleAutoUpdates(e.target.checked)}
                 className="accent-blue-600"
               />
-              Auto-check updates
+              {L("Auto-check updates")}
             </label>
             <button
               type="button"
@@ -585,7 +573,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               <FolderOpen className="w-3.5 h-3.5" />
-              Open Data Folder
+              {L("Open Data Folder")}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenLog}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+              {L("Open Diagnostics Log")}
             </button>
             <button
               type="button"
@@ -594,7 +590,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdates ? "animate-spin" : ""}`} />
-              Check for Updates
+              {L("Check for Updates")}
             </button>
             {availableUpdate && (
               <button
@@ -604,7 +600,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40"
               >
                 <Download className="w-3.5 h-3.5" />
-                Download &amp; Install v{availableUpdate.latestVersion}
+                {L("Download & Install v{latestVersion}", { latestVersion: availableUpdate.latestVersion })}
               </button>
             )}
           </div>

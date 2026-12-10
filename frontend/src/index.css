@@ -19,6 +19,12 @@
   }
 }
 
+/* WCAG 2.1 AA: slate-500 text is only 3.7:1 on the dark panels. In dark mode it is lifted to a
+   grey that keeps at least 4.5:1 on every dark surface (#111827, slate-800, slate-900). */
+.dark {
+  --color-slate-500: #8597ae;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

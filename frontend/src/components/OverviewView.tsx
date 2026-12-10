@@ -1,3 +1,4 @@
+import { L } from "../lib/i18n";
 import React, { useMemo } from "react";
 import {
   ArrowRight,
@@ -113,7 +114,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       .sort((a, b) => b[1] - a[1]);
 
     return {
-      safeBytes: source.kind === "demo" ? Math.max(safeBytes, quickCleanReclaimableBytes) : safeBytes,
+      safeBytes,
       orderedCategories,
     };
   }, [tree, source.kind, quickCleanReclaimableBytes]);
@@ -195,7 +196,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             )}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            {formatNumber(tree.itemCount)} files mapped
+            {L("{itemCount} files mapped", { itemCount: formatNumber(tree.itemCount) })}
           </div>
         </div>
 
@@ -243,16 +244,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 onClick={() => onNavigateTab("trends")}
                 className="mt-1 block text-xs text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400"
               >
-                vs {latestDelta.baselineLabel} · Diff
+                {L("vs {baselineLabel} · Diff", { baselineLabel: latestDelta.baselineLabel })}
               </button>
             </>
           ) : (
             <>
               <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-slate-400 dark:text-slate-500">
-                1 Snapshot
+                {L("1 Snapshot")}
               </div>
               <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Save another scan to compare growth
+                {L("Save another scan to compare growth")}
               </div>
             </>
           )}
@@ -277,7 +278,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
             >
               <RefreshCw className="w-3.5 h-3.5 text-emerald-500" />
-              Re-scan Drive
+              {L("Re-scan Drive")}
             </button>
           </div>
         </div>
@@ -291,7 +292,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               {t(lang, "storageComposition")}
             </span>
             <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
-              {stats.orderedCategories.length} active categories
+              {L("{length} active categories", { length: stats.orderedCategories.length })}
             </span>
           </div>
           <div className="flex w-full h-2.5 rounded overflow-hidden bg-slate-100 dark:bg-slate-800 gap-px">
