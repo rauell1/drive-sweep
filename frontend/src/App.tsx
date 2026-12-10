@@ -206,7 +206,7 @@ function normalizeSourceId(rootPath: string): string {
 }
 
 export function App() {
-  const [appVersion, setAppVersion] = useState("0.9.0");
+  const [appVersion, setAppVersion] = useState("0.9.1");
   const [isAdmin, setIsAdmin] = useState(false);
   const [dataDir, setDataDir] = useState("");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState(false);

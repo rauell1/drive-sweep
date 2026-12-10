@@ -6,6 +6,13 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-10
+
+### Fixed
+- **PyWebView native bridge startup race:** Wait for `window.pywebview.api.get_app_info` to be attached before running startup queries so drives, Quick Clean, and System & RAM load reliably on launch without "method is not available" errors.
+- **Quick Clean header and loading state:** Restored the always-visible Rescan button and added a scanning indicator while presets are measured.
+- **Live System & RAM refresh:** Restored 10-second live RAM telemetry refresh while viewing the System & RAM tab, plus localized sidebar labels and refresh/admin feedback.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added
@@ -193,7 +200,8 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 ## 0.2.0 to 0.2.8 - 2026-11-15
 - First public release with Administrator mode and CI (0.2.0), then local only privacy guarantees, a SHA-256 verified updater, wider cache detection and interface polish.
 
-[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/rauell1/drive-sweep/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/rauell1/drive-sweep/compare/v0.8.7...v0.9.0
 [0.8.7]: https://github.com/rauell1/drive-sweep/compare/v0.8.6...v0.8.7
 [0.8.6]: https://github.com/rauell1/drive-sweep/compare/v0.8.5...v0.8.6
