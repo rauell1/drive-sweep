@@ -242,6 +242,8 @@ export function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [refreshingDrives, setRefreshingDrives] = useState(false);
+  const [elevatingAdmin, setElevatingAdmin] = useState(false);
   const [activeRootPath, setActiveRootPath] = useState<string>("");
   const [source, setSource] = useState<ActiveSource>({
     kind: "local",
@@ -590,6 +592,15 @@ export function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Auto-refresh RAM telemetry every 10s while System & RAM tab is active
+  useEffect(() => {
+    if (activeTab !== "system") return;
+    const id = window.setInterval(() => {
+      loadSystemTelemetry();
+    }, 10000);
+    return () => window.clearInterval(id);
+  }, [activeTab, loadSystemTelemetry]);
 
   // Derived breadcrumbs & zoomed node
   const breadcrumbs = useMemo(() => {
@@ -1339,18 +1350,30 @@ export function App() {
       <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
         <div className="flex items-center justify-between">
           <span className="text-[10px] uppercase tracking-wider font-semibold text-slate-400 dark:text-slate-500">
-            Drives &amp; Folders
+            {t(settings.language, "drivesFolders")}
           </span>
           <button
             type="button"
+            disabled={refreshingDrives}
             onClick={async () => {
-              const fresh = await callNative<DriveInfo[]>("refresh_drives").catch(() => null);
-              if (fresh) setDrives(fresh);
+              setRefreshingDrives(true);
+              try {
+                const fresh = await callNative<DriveInfo[]>("refresh_drives");
+                if (Array.isArray(fresh)) {
+                  setDrives(fresh);
+                  pushToast("info", "Drives refreshed", `${fresh.length} volumes ready`);
+                }
+              } catch (err) {
+                pushToast("error", "Could not refresh drives", err instanceof Error ? err.message : String(err));
+              } finally {
+                setRefreshingDrives(false);
+              }
             }}
-            className="text-[11px] text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-center gap-1"
+            className="text-[11px] text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-center gap-1 disabled:opacity-40"
             title="Refresh drives"
+            aria-label="Refresh drives"
           >
-            <RefreshCw className="w-3 h-3" />
+            <RefreshCw className={`w-3 h-3 ${refreshingDrives ? "animate-spin" : ""}`} />
           </button>
         </div>
 
@@ -1400,7 +1423,7 @@ export function App() {
           className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
         >
           <FolderOpen className="w-3.5 h-3.5 text-blue-500" />
-          Scan Custom Folder...
+          {t(settings.language, "scanCustomFolder")}
         </button>
       </div>
 
@@ -1491,17 +1514,34 @@ export function App() {
               ) : (
                 <ShieldAlert className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               )}
-              <span className="truncate">{isAdmin ? "Administrator" : "Standard Mode"}</span>
+              <span className="truncate">
+                {isAdmin ? t(settings.language, "adminMode") : t(settings.language, "standardMode")}
+              </span>
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {isAdmin ? "Full system & MFT access" : "Safe user-level access"}
+              {isAdmin ? t(settings.language, "elevatedAccess") : t(settings.language, "safeUserAccess")}
             </div>
           </div>
           {!isAdmin && (
             <button
               type="button"
-              onClick={() => callNative("relaunch_as_admin").catch(() => {})}
-              className="px-2 py-1 text-[11px] font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+              disabled={elevatingAdmin}
+              onClick={async () => {
+                setElevatingAdmin(true);
+                try {
+                  const res = await callNative<{ ok?: boolean; launching?: boolean; error?: string }>("relaunch_as_admin");
+                  if (res && res.ok === false) {
+                    pushToast("warning", "Admin elevation declined", res.error || "Continuing in Standard Mode.");
+                  } else if (res?.launching) {
+                    pushToast("info", "Relaunching as Administrator...");
+                  }
+                } catch (err) {
+                  pushToast("error", "Could not relaunch as Admin", err instanceof Error ? err.message : String(err));
+                } finally {
+                  setElevatingAdmin(false);
+                }
+              }}
+              className="px-2 py-1 text-[11px] font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 shrink-0"
             >
               Admin
             </button>

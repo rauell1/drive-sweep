@@ -278,9 +278,7 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
             {t(lang, "quickCleanTitle")}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {source.kind === "demo"
-              ? "Safe system caches, browser temporary files, and developer package caches across the demo workstation."
-              : `Auto-detected build caches, temporary files, and large archives inside ${source.label}.`}
+            Clean Windows temporary files, browser caches, app caches, and dev packages without touching personal folders.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -292,16 +290,15 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
             <FolderPlus className="w-3.5 h-3.5" />
             {t(lang, "addCustomFolder")}
           </button>
-          {source.kind === "demo" && (
-            <button
-              type="button"
-              onClick={onRefreshDemoPresets}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-              {t(lang, "rescan")}
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={loading}
+            onClick={onRefreshDemoPresets}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            {t(lang, "rescan")}
+          </button>
         </div>
       </div>
 
@@ -418,14 +415,34 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
       </div>
 
       {/* Grouped Preset Tables */}
-      {grouped.length === 0 ? (
-        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] p-10 text-center">
+      {loading && grouped.length === 0 ? (
+        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] p-10 text-center space-y-2">
+          <RefreshCw className="w-5 h-5 mx-auto text-blue-500 animate-spin" />
           <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
-            No cleanable cache or build items match this filter.
+            Scanning this PC for safe temporary files and app caches...
           </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Try clearing the search query or switch to Explorer &amp; Bloat to inspect large files directly.
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Personal folders (Downloads, Documents, Desktop, OneDrive) are never auto-selected.
           </p>
+        </div>
+      ) : grouped.length === 0 ? (
+        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] p-10 text-center space-y-3">
+          <div>
+            <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+              No cleanable cache or build items match this filter.
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Try clearing the search query, rescanning targets, or switching to Explorer &amp; Bloat to inspect large files directly.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onRefreshDemoPresets}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            {t(lang, "rescan")}
+          </button>
         </div>
       ) : (
         <div className="space-y-4">

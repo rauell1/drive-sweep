@@ -99,38 +99,63 @@ declare global {
   }
 }
 
+function getReadyNativeApi(): PyWebViewApi | null {
+  if (typeof window === "undefined") return null;
+  const api = window.pywebview?.api;
+  if (api && typeof api === "object" && typeof api.get_app_info === "function") {
+    return api;
+  }
+  return null;
+}
+
 let readyPromise: Promise<PyWebViewApi> | null = null;
 
-export function waitForPyWebViewApi(timeoutMs = 10000): Promise<PyWebViewApi> {
-  if (window.pywebview?.api) {
-    return Promise.resolve(window.pywebview.api);
+export function waitForPyWebViewApi(timeoutMs = 15000): Promise<PyWebViewApi> {
+  const existing = getReadyNativeApi();
+  if (existing) {
+    return Promise.resolve(existing);
   }
   if (!readyPromise) {
     readyPromise = new Promise<PyWebViewApi>((resolve, reject) => {
       const start = Date.now();
-      const finish = () => {
-        if (window.pywebview?.api) {
-          resolve(window.pywebview.api);
+      let settled = false;
+
+      const finish = (api: PyWebViewApi) => {
+        if (settled) return;
+        settled = true;
+        clearInterval(timer);
+        window.removeEventListener("pywebviewready", onReady);
+        resolve(api);
+      };
+
+      const checkNow = () => {
+        const api = getReadyNativeApi();
+        if (api) {
+          finish(api);
           return true;
         }
         return false;
       };
+
       const onReady = () => {
-        if (finish()) {
-          window.removeEventListener("pywebviewready", onReady);
-        }
+        // Defer one tick in case pywebview finishes attaching methods right after dispatching event
+        window.setTimeout(checkNow, 0);
       };
+
       window.addEventListener("pywebviewready", onReady);
-      const timer = setInterval(() => {
-        if (finish()) {
+      const timer = window.setInterval(() => {
+        if (checkNow()) return;
+        if (Date.now() - start > timeoutMs) {
+          if (settled) return;
+          settled = true;
           clearInterval(timer);
           window.removeEventListener("pywebviewready", onReady);
-        } else if (Date.now() - start > timeoutMs) {
-          clearInterval(timer);
-          window.removeEventListener("pywebviewready", onReady);
+          readyPromise = null;
           reject(new Error("PyWebView native bridge did not initialize in time."));
         }
-      }, 40);
+      }, 30);
+
+      checkNow();
     });
   }
   return readyPromise;
