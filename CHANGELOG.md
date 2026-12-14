@@ -6,6 +6,18 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-14
+
+### Added
+- **Infinite treemap drill-down:** Zooming past the initial 4 directory levels now loads deeper subtrees on demand so you can explore any nested folder on your drive.
+- **Find Any File search:** Added a paginated full-drive search sub-tab in Explorer & Bloat to filter every scanned file by filename, extension, minimum size in MB, category, or age.
+- **Duplicate keep-strategy selector:** Choose whether to keep the newest copy, oldest copy, or shortest path per exact duplicate group before selecting extra copies.
+- **Old Download Installers & Recycle Bin breakdown:** Restored the 14 / 30 / 90 day Old Download Installers card and per-drive Recycle Bin breakdown chips in System & RAM.
+- **Crash recovery & diagnostics:** Added a React ErrorBoundary and global error listener that logs display errors locally, plus a **Clear Diagnostics Log** button in Settings.
+
+### Changed
+- Updated `README.md` to document the v0.9 interface, treemap/sunburst, Dev Projects, Trends & Diff, Find Any File, Command Palette, and opt-in AI Advisor.
+
 ## [0.9.2] - 2026-12-10
 
 ### Fixed
@@ -225,7 +237,8 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 ## 0.2.0 to 0.2.8 - 2026-11-15
 - First public release with Administrator mode and CI (0.2.0), then local only privacy guarantees, a SHA-256 verified updater, wider cache detection and interface polish.
 
-[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.9.3...HEAD
+[0.9.3]: https://github.com/rauell1/drive-sweep/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/rauell1/drive-sweep/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/rauell1/drive-sweep/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/rauell1/drive-sweep/compare/v0.8.7...v0.9.0

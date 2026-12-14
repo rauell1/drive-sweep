@@ -204,6 +204,12 @@ export interface SystemSpaceInfo {
     size_bytes: number;
     size_human: string;
     item_count: number;
+    drives?: Array<{
+      drive: string;
+      size_bytes: number;
+      size_human: string;
+      item_count: number;
+    }>;
   };
   windows_old: {
     present: boolean;
@@ -227,6 +233,19 @@ export interface SystemSpaceInfo {
       parent: string;
       size_bytes: number;
       size_human: string;
+    }>;
+  };
+  old_installers?: {
+    max_age_days: number;
+    count: number;
+    total_bytes: number;
+    total_human: string;
+    items: Array<{
+      path: string;
+      name: string;
+      size_bytes: number;
+      size_human: string;
+      age_days: number;
     }>;
   };
 }

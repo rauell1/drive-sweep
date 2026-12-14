@@ -207,7 +207,7 @@ export async function fetchFuzzyDuplicates(minSizeMb = 1): Promise<FuzzyDuplicat
   return callNative("get_fuzzy_duplicates", minSizeMb, 120);
 }
 
-export async function fetchSystemSnapshot(): Promise<{
+export async function fetchSystemSnapshot(maxAgeDays = 30): Promise<{
   memory: MemoryStatus;
   startup: StartupItem[];
   systemSpace: SystemSpaceInfo;
@@ -215,7 +215,7 @@ export async function fetchSystemSnapshot(): Promise<{
   const [memory, startup, systemSpace] = await Promise.all([
     callNative<MemoryStatus>("get_memory_status"),
     callNative<StartupItem[]>("get_startup_items"),
-    callNative<SystemSpaceInfo>("inspect_system_space", 30),
+    callNative<SystemSpaceInfo>("inspect_system_space", maxAgeDays),
   ]);
   return { memory, startup, systemSpace };
 }
