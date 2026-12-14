@@ -83,7 +83,7 @@ export interface AppInfoPayload {
   install_kind: string;
   data_dir: string;
   ai_advisor_enabled: boolean;
-  ai_provider: "gemini" | "ollama";
+  ai_provider: "nvidia" | "ollama";
   ai_api_key_set: boolean;
   ai_model: string;
   ai_ollama_url: string;

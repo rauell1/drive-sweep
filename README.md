@@ -93,7 +93,7 @@ DriveSweep runs on 64 bit Windows 10 (1809 or later) and Windows 11, including W
   - **Exact SHA-256 Duplicates:** Byte-size + SHA-256 verification with selectable keep strategy (**Keep Newest**, **Keep Oldest**, **Keep Shortest Path**) and one-click **Select Extra Copies**.
   - **Versioned & Copy Clones:** Detects same-size copies and multiple versions of the same installer/archive.
 - **Trends & Diff:** Automatically saves compact local storage snapshots after scans and cleanups, plots usage over time, and diffs any two snapshots to highlight **Growing**, **New**, **Reclaimed**, and **Removed** folders.
-- **Optional AI Cleanup Advisor (Off by Default):** Opt-in path-metadata verdicts and batch cleanup plans using your own Gemini API key (encrypted locally with Windows DPAPI) or a 100% local Ollama instance. File contents are never read or uploaded.
+- **Optional AI Cleanup Advisor (Off by Default):** Opt-in path-metadata verdicts and batch cleanup plans using NVIDIA NIM's free `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` model (API key encrypted locally with Windows DPAPI) or a 100% local Ollama instance. File contents are never read or uploaded.
 
 ### 4. System & RAM
 Click **System & RAM** in the sidebar.

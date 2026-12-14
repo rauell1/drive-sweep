@@ -16,6 +16,7 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 - **Crash recovery & diagnostics:** Added a React ErrorBoundary and global error listener that logs display errors locally, plus a **Clear Diagnostics Log** button in Settings.
 
 ### Changed
+- **NVIDIA NIM AI Cleanup Advisor:** Replaced Google Gemini with NVIDIA NIM's free `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` model by default (keeping local Ollama as the 100% offline option and Windows DPAPI encryption for saved keys).
 - Updated `README.md` to document the v0.9 interface, treemap/sunburst, Dev Projects, Trends & Diff, Find Any File, Command Palette, and opt-in AI Advisor.
 
 ## [0.9.2] - 2026-12-10

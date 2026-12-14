@@ -648,6 +648,11 @@
      Placeholders such as {count} are filled in after translation. */
   const PHRASES = {
     es: {
+      "NVIDIA API Key": "Clave API de NVIDIA",
+      "NVIDIA Model": "Modelo NVIDIA",
+      "NVIDIA NIM API (Free Tier / BYOK)": "API NVIDIA NIM (Nivel gratuito / BYOK)",
+      "Re-analyze with AI": "Volver a analizar con IA",
+      "Run AI batch prioritization across top reclaimable targets": "Ejecutar priorización por lotes de IA en los principales objetivos recuperables",
       "> 1 year untouched": "> 1 año sin modificar",
       "Ask AI Advisor": "Preguntar al Asesor IA",
       "Choose a drive in the sidebar, then filter by name, extension, size, or age.": "Elige una unidad en la barra lateral y filtra por nombre, extensión, tamaño o antigüedad.",
@@ -1986,6 +1991,11 @@
       "· {length} protected skipped": "· {length} protegidos omitidos",
     },
     fr: {
+      "NVIDIA API Key": "Clé API NVIDIA",
+      "NVIDIA Model": "Modèle NVIDIA",
+      "NVIDIA NIM API (Free Tier / BYOK)": "API NVIDIA NIM (Offre gratuite / BYOK)",
+      "Re-analyze with AI": "Réanalyser avec l'IA",
+      "Run AI batch prioritization across top reclaimable targets": "Lancer la priorisation par lots IA sur les principales cibles récupérables",
       "> 1 year untouched": "> 1 an sans modification",
       "Ask AI Advisor": "Demander au conseiller IA",
       "Choose a drive in the sidebar, then filter by name, extension, size, or age.": "Choisissez un lecteur dans la barre latérale, puis filtrez par nom, extension, taille ou ancienneté.",
@@ -3324,6 +3334,11 @@
       "· {length} protected skipped": "· {length} protégés ignorés",
     },
     de: {
+      "NVIDIA API Key": "NVIDIA-API-Schlüssel",
+      "NVIDIA Model": "NVIDIA-Modell",
+      "NVIDIA NIM API (Free Tier / BYOK)": "NVIDIA NIM API (Kostenlose Stufe / BYOK)",
+      "Re-analyze with AI": "Mit KI neu analysieren",
+      "Run AI batch prioritization across top reclaimable targets": "KI-Stapelpriorisierung für die größten bereinigbaren Ziele ausführen",
       "> 1 year untouched": "> 1 Jahr unverändert",
       "Ask AI Advisor": "KI-Berater fragen",
       "Choose a drive in the sidebar, then filter by name, extension, size, or age.": "Wählen Sie links ein Laufwerk und filtern Sie nach Name, Endung, Größe oder Alter.",
@@ -4662,6 +4677,11 @@
       "· {length} protected skipped": "· {length} geschützte übersprungen",
     },
     pt: {
+      "NVIDIA API Key": "Chave de API NVIDIA",
+      "NVIDIA Model": "Modelo NVIDIA",
+      "NVIDIA NIM API (Free Tier / BYOK)": "API NVIDIA NIM (Nível gratuito / BYOK)",
+      "Re-analyze with AI": "Reanalisar com IA",
+      "Run AI batch prioritization across top reclaimable targets": "Executar priorização em lote por IA nos principais alvos recuperáveis",
       "> 1 year untouched": "> 1 ano sem alteração",
       "Ask AI Advisor": "Perguntar ao Consultor IA",
       "Choose a drive in the sidebar, then filter by name, extension, size, or age.": "Escolha uma unidade na barra lateral e filtre por nome, extensão, tamanho ou idade.",

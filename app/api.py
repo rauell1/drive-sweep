@@ -1145,9 +1145,9 @@ class DriveSweepAPI:
     def set_ai_settings(
         self,
         enabled: bool,
-        provider: str = "gemini",
+        provider: str = "nvidia",
         api_key: str = "",
-        model: str = "gemini-2.5-flash",
+        model: str = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
         ollama_url: str = "http://localhost:11434",
         ollama_model: str = "llama3.2",
     ) -> dict:

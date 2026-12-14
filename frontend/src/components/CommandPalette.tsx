@@ -118,7 +118,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "act-ai-plan",
         group: "Actions",
         label: t(lang, "aiCleanupPlan"),
-        subtitle: L("Run Gemini batch prioritization across top reclaimable targets"),
+        subtitle: L("Run AI batch prioritization across top reclaimable targets"),
         icon: Sparkles,
         onSelect: () => {
           onClose();

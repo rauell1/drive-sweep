@@ -237,9 +237,9 @@ export function App() {
   const [updateProgress, setUpdateProgress] = useState<UpdateInstallProgress | null>(null);
   const [aiConfig, setAiConfig] = useState<AiAdvisorConfig>({
     enabled: false,
-    provider: "gemini",
+    provider: "nvidia",
     apiKeySet: false,
-    model: "gemini-2.5-flash",
+    model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
     ollamaUrl: "http://localhost:11434",
     ollamaModel: "llama3.2",
   });
@@ -632,9 +632,9 @@ export function App() {
         }));
         setAiConfig({
           enabled: Boolean(info.ai_advisor_enabled),
-          provider: info.ai_provider === "ollama" ? "ollama" : "gemini",
+          provider: info.ai_provider === "ollama" ? "ollama" : "nvidia",
           apiKeySet: Boolean(info.ai_api_key_set),
-          model: info.ai_model || "gemini-2.5-flash",
+          model: info.ai_model || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
           ollamaUrl: info.ai_ollama_url || "http://localhost:11434",
           ollamaModel: info.ai_ollama_model || "llama3.2",
         });
@@ -1248,7 +1248,7 @@ export function App() {
   const handleSaveAiConfig = useCallback(
     async (cfg: {
       enabled: boolean;
-      provider: "gemini" | "ollama";
+      provider: "nvidia" | "ollama";
       apiKey: string;
       model: string;
       ollamaUrl: string;
@@ -1258,7 +1258,7 @@ export function App() {
         const res = await callNative<{
           ok: boolean;
           ai_advisor_enabled: boolean;
-          ai_provider: "gemini" | "ollama";
+          ai_provider: "nvidia" | "ollama";
           ai_api_key_set: boolean;
           ai_model: string;
           ai_ollama_url: string;
