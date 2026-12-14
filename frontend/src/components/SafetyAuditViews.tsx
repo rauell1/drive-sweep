@@ -252,7 +252,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
 export interface AiAdvisorConfig {
   enabled: boolean;
-  provider: "gemini" | "ollama";
+  provider: "nvidia" | "ollama";
   apiKeySet: boolean;
   model: string;
   ollamaUrl: string;
@@ -295,7 +295,7 @@ interface SettingsViewProps {
   onMessage: (tone: "success" | "warning" | "error", title: string, detail?: string) => void;
   onSaveAiConfig: (cfg: {
     enabled: boolean;
-    provider: "gemini" | "ollama";
+    provider: "nvidia" | "ollama";
     apiKey: string;
     model: string;
     ollamaUrl: string;
@@ -325,9 +325,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSaveAiConfig,
 }) => {
   const [aiEnabled, setAiEnabled] = useState(aiConfig.enabled);
-  const [aiProvider, setAiProvider] = useState<"gemini" | "ollama">(aiConfig.provider);
+  const [aiProvider, setAiProvider] = useState<"nvidia" | "ollama">(aiConfig.provider);
   const [apiKeyInput, setApiKeyInput] = useState("");
-  const [aiModel, setAiModel] = useState(aiConfig.model || "gemini-2.5-flash");
+  const [aiModel, setAiModel] = useState(aiConfig.model || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning");
   const [ollamaUrl, setOllamaUrl] = useState(aiConfig.ollamaUrl || "http://localhost:11434");
   const [ollamaModel, setOllamaModel] = useState(aiConfig.ollamaModel || "llama3.2");
 
@@ -337,7 +337,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       enabled: aiEnabled,
       provider: aiProvider,
       apiKey: apiKeyInput.trim() ? apiKeyInput.trim() : "__KEEP__",
-      model: aiModel.trim() || "gemini-2.5-flash",
+      model: aiModel.trim() || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
       ollamaUrl: ollamaUrl.trim() || "http://localhost:11434",
       ollamaModel: ollamaModel.trim() || "llama3.2",
     });
@@ -446,23 +446,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <select
                 aria-label={L("AI Provider")}
                 value={aiProvider}
-                onChange={(e) => setAiProvider(e.target.value as "gemini" | "ollama")}
+                onChange={(e) => setAiProvider(e.target.value as "nvidia" | "ollama")}
                 className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
               >
-                <option value="gemini">{L("Google Gemini API (BYOK)")}</option>
+                <option value="nvidia">{L("NVIDIA NIM API (Free Tier / BYOK)")}</option>
                 <option value="ollama">{L("Local Ollama (100% Offline)")}</option>
               </select>
             </div>
 
-            {aiProvider === "gemini" ? (
+            {aiProvider === "nvidia" ? (
               <div>
                 <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {L("Gemini Model")}
+                  {L("NVIDIA Model")}
                 </label>
                 <input
                   type="text"
                   value={aiModel}
-                  aria-label={L("Gemini Model")}
+                  aria-label={L("NVIDIA Model")}
                   onChange={(e) => setAiModel(e.target.value)}
                   className="w-full px-2.5 py-1.5 font-mono rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                 />
@@ -483,17 +483,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
 
-          {aiProvider === "gemini" ? (
+          {aiProvider === "nvidia" ? (
             <div>
               <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
-                {L("Gemini API Key")} {aiConfig.apiKeySet ? L("(saved on this PC; leave blank to keep it)") : ""}
+                {L("NVIDIA API Key")} {aiConfig.apiKeySet ? L("(saved on this PC; leave blank to keep it)") : ""}
               </label>
               <input
                 type="password"
                 value={apiKeyInput}
-                aria-label={L("Gemini API Key")}
+                aria-label={L("NVIDIA API Key")}
                 onChange={(e) => setApiKeyInput(e.target.value)}
-                placeholder={aiConfig.apiKeySet ? "••••••••••••••••" : "AIza..."}
+                placeholder={aiConfig.apiKeySet ? "••••••••••••••••" : "nvapi-..."}
                 className="w-full px-2.5 py-1.5 font-mono rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
               />
             </div>

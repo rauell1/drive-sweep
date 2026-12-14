@@ -147,9 +147,9 @@ def load_settings() -> dict:
         "reminder_threshold_pct": 15,
         "auto_clean_safe": False,
         "ai_advisor_enabled": False,
-        "ai_provider": "gemini",
+        "ai_provider": "nvidia",
         "ai_api_key": "",
-        "ai_model": "gemini-2.5-flash",
+        "ai_model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
         "ai_ollama_url": "http://localhost:11434",
         "ai_ollama_model": "llama3.2",
     }
@@ -191,11 +191,15 @@ def load_settings() -> dict:
             "reminder_threshold_pct": rem_pct,
             "auto_clean_safe": bool(data.get("auto_clean_safe", False)),
             "ai_advisor_enabled": bool(data.get("ai_advisor_enabled", False)),
-            "ai_provider": str(data.get("ai_provider", "gemini")).strip().lower()
-            if str(data.get("ai_provider", "gemini")).strip().lower() in ("gemini", "ollama")
-            else "gemini",
+            "ai_provider": str(data.get("ai_provider", "nvidia")).strip().lower()
+            if str(data.get("ai_provider", "nvidia")).strip().lower() in ("nvidia", "ollama")
+            else "nvidia",
             "ai_api_key": _unprotect_secret(str(data.get("ai_api_key", "") or "")[:4096])[:256],
-            "ai_model": str(data.get("ai_model", "gemini-2.5-flash") or "gemini-2.5-flash")[:80],
+            "ai_model": (
+                "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+                if str(data.get("ai_model", "") or "").strip().startswith("gemini")
+                else str(data.get("ai_model", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning") or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")[:80]
+            ),
             "ai_ollama_url": str(data.get("ai_ollama_url", "http://localhost:11434") or "http://localhost:11434")[:160],
             "ai_ollama_model": str(data.get("ai_ollama_model", "llama3.2") or "llama3.2")[:80],
         }
@@ -234,11 +238,11 @@ def save_settings(settings: dict) -> dict:
         "reminder_threshold_pct": rem_pct,
         "auto_clean_safe": bool(settings.get("auto_clean_safe", False)),
         "ai_advisor_enabled": bool(settings.get("ai_advisor_enabled", False)),
-        "ai_provider": str(settings.get("ai_provider", "gemini")).strip().lower()
-        if str(settings.get("ai_provider", "gemini")).strip().lower() in ("gemini", "ollama")
-        else "gemini",
+        "ai_provider": str(settings.get("ai_provider", "nvidia")).strip().lower()
+        if str(settings.get("ai_provider", "nvidia")).strip().lower() in ("nvidia", "ollama")
+        else "nvidia",
         "ai_api_key": str(settings.get("ai_api_key", "") or "")[:256],
-        "ai_model": str(settings.get("ai_model", "gemini-2.5-flash") or "gemini-2.5-flash")[:80],
+        "ai_model": str(settings.get("ai_model", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning") or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")[:80],
         "ai_ollama_url": str(settings.get("ai_ollama_url", "http://localhost:11434") or "http://localhost:11434")[:160],
         "ai_ollama_model": str(settings.get("ai_ollama_model", "llama3.2") or "llama3.2")[:80],
     }
@@ -249,17 +253,17 @@ def save_settings(settings: dict) -> dict:
 
 def set_ai_settings(
     enabled: bool,
-    provider: str = "gemini",
+    provider: str = "nvidia",
     api_key: str = "",
-    model: str = "gemini-2.5-flash",
+    model: str = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
     ollama_url: str = "http://localhost:11434",
     ollama_model: str = "llama3.2",
 ) -> dict:
     settings = load_settings()
     settings["ai_advisor_enabled"] = bool(enabled)
-    settings["ai_provider"] = provider if provider in ("gemini", "ollama") else "gemini"
+    settings["ai_provider"] = provider if provider in ("nvidia", "ollama") else "nvidia"
     settings["ai_api_key"] = str(api_key or "").strip()[:256]
-    settings["ai_model"] = str(model or "gemini-2.5-flash").strip()[:80]
+    settings["ai_model"] = str(model or "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning").strip()[:80]
     settings["ai_ollama_url"] = str(ollama_url or "http://localhost:11434").strip()[:160]
     settings["ai_ollama_model"] = str(ollama_model or "llama3.2").strip()[:80]
     return save_settings(settings)

@@ -648,6 +648,11 @@
      Placeholders such as {count} are filled in after translation. */
   const PHRASES = {
     es: {
+      "NVIDIA API Key": "Clave API de NVIDIA",
+      "NVIDIA Model": "Modelo NVIDIA",
+      "NVIDIA NIM API (Free Tier / BYOK)": "API NVIDIA NIM (Nivel gratuito / BYOK)",
+      "Re-analyze with AI": "Volver a analizar con IA",
+      "Run AI batch prioritization across top reclaimable targets": "Ejecutar priorización por lotes de IA en los principales objetivos recuperables",
       " Inactive for {age_days} days.": " Inactiva desde hace {age_days} días.",
       "% free": "% libre",
       "(+{count} more)": "(+{count} más)",
@@ -1950,6 +1955,11 @@
       "· {length} protected skipped": "· {length} protegidos omitidos",
     },
     fr: {
+      "NVIDIA API Key": "Clé API NVIDIA",
+      "NVIDIA Model": "Modèle NVIDIA",
+      "NVIDIA NIM API (Free Tier / BYOK)": "API NVIDIA NIM (Offre gratuite / BYOK)",
+      "Re-analyze with AI": "Réanalyser avec l'IA",
+      "Run AI batch prioritization across top reclaimable targets": "Lancer la priorisation par lots IA sur les principales cibles récupérables",
       " Inactive for {age_days} days.": " Inactif depuis {age_days} jours.",
       "% free": "% libre",
       "(+{count} more)": "(+{count} de plus)",
@@ -3252,6 +3262,11 @@
       "· {length} protected skipped": "· {length} protégés ignorés",
     },
     de: {
+      "NVIDIA API Key": "NVIDIA-API-Schlüssel",
+      "NVIDIA Model": "NVIDIA-Modell",
+      "NVIDIA NIM API (Free Tier / BYOK)": "NVIDIA NIM API (Kostenlose Stufe / BYOK)",
+      "Re-analyze with AI": "Mit KI neu analysieren",
+      "Run AI batch prioritization across top reclaimable targets": "KI-Stapelpriorisierung für die größten bereinigbaren Ziele ausführen",
       " Inactive for {age_days} days.": " Seit {age_days} Tagen inaktiv.",
       "% free": "% frei",
       "(+{count} more)": "(+{count} weitere)",
@@ -4554,6 +4569,11 @@
       "· {length} protected skipped": "· {length} geschützte übersprungen",
     },
     pt: {
+      "NVIDIA API Key": "Chave de API NVIDIA",
+      "NVIDIA Model": "Modelo NVIDIA",
+      "NVIDIA NIM API (Free Tier / BYOK)": "API NVIDIA NIM (Nível gratuito / BYOK)",
+      "Re-analyze with AI": "Reanalisar com IA",
+      "Run AI batch prioritization across top reclaimable targets": "Executar priorização em lote por IA nos principais alvos recuperáveis",
       " Inactive for {age_days} days.": " Inativa há {age_days} dias.",
       "% free": "% livre",
       "(+{count} more)": "(+{count} mais)",

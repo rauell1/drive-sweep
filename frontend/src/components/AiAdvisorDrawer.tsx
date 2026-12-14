@@ -147,7 +147,7 @@ export const AiAdvisorDrawer: React.FC<AiAdvisorDrawerProps> = ({
               disabled={loading}
               onClick={() => runAnalysis(target, true)}
               className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
-              title={L("Re-analyze with Gemini")}
+              title={L("Re-analyze with AI")}
             >
               <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
             </button>
