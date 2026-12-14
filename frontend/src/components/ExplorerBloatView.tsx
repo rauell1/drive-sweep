@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { AllDrivesBloatPanel } from "./AllDrivesBloatPanel";
+import { FindAnyFilePanel } from "./FindAnyFilePanel";
 import { L } from "../lib/i18n";
 import {
   CheckSquare,
@@ -58,7 +59,8 @@ interface ExplorerBloatViewProps {
 
 const MAX_ROWS = 300;
 
-type ExplorerSubTab = "alldrives" | "largest" | "bloat" | "duplicates" | "fuzzy";
+type ExplorerSubTab = "alldrives" | "largest" | "bloat" | "find" | "duplicates" | "fuzzy";
+type DupKeepStrategy = "newest" | "oldest" | "shortest";
 
 export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
   lang,
@@ -85,6 +87,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
   const [minAgeDays, setMinAgeDays] = useState<number>(0);
   const [sortBy, setSortBy] = useState<"size" | "age" | "name">("size");
   const [dupMinKb, setDupMinKb] = useState<number>(100);
+  const [dupKeepStrategy, setDupKeepStrategy] = useState<DupKeepStrategy>("newest");
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
 
   const fuzzyGroups = useMemo(
@@ -205,11 +208,26 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
     });
   };
 
+  const pickKeeperPath = (copies: DuplicateGroup["copies"]): string | null => {
+    if (copies.length === 0) return null;
+    const ordered = [...copies].sort((a, b) => {
+      if (dupKeepStrategy === "oldest") {
+        return a.modifiedAt.localeCompare(b.modifiedAt) || a.path.length - b.path.length;
+      }
+      if (dupKeepStrategy === "shortest") {
+        return a.path.length - b.path.length || b.modifiedAt.localeCompare(a.modifiedAt);
+      }
+      return b.modifiedAt.localeCompare(a.modifiedAt) || a.path.length - b.path.length;
+    });
+    return ordered[0].path;
+  };
+
   const selectRedundantDuplicates = () => {
     const next = new Set(selectedPaths);
     for (const g of duplicates) {
+      const keeper = pickKeeperPath(g.copies);
       for (const c of g.copies) {
-        if (!c.keepRecommended && !isPathExcluded(c.path, exclusions)) {
+        if (c.path !== keeper && !isPathExcluded(c.path, exclusions)) {
           next.add(c.path);
         }
       }
@@ -248,6 +266,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
               ["alldrives", L("All-Drives Bloat")],
               ["largest", `${t(lang, "largestFiles")} (${formatNumber(allFiles.length)})`],
               ["bloat", `${t(lang, "devCacheBloat")} (${formatNumber(bloatDirs.length)})`],
+              ["find", L("Find Any File")],
               ["duplicates", `${t(lang, "exactDuplicates")} (${duplicates.length})`],
               ["fuzzy", `${t(lang, "fuzzyDuplicates")} (${fuzzyGroups.length})`],
             ] as Array<[ExplorerSubTab, string]>
@@ -273,6 +292,16 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
           exclusions={exclusions}
           onQueueCleanup={onQueueCleanup}
           onToggleExclusion={onToggleExclusion}
+          onOpenInExplorer={onOpenInExplorer}
+        />
+      ) : subTab === "find" ? (
+        <FindAnyFilePanel
+          source={source}
+          hasScan={tree.id !== "empty"}
+          exclusions={exclusions}
+          onAskAdvisor={onAskAdvisor}
+          onToggleExclusion={onToggleExclusion}
+          onQueueCleanup={onQueueCleanup}
           onOpenInExplorer={onOpenInExplorer}
         />
       ) : subTab === "largest" || subTab === "bloat" ? (
@@ -513,6 +542,19 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                   <option value={10240}>{"10 MB"}</option>
                 </select>
               </label>
+              <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                <span>{L("Keep:")}</span>
+                <select
+                  value={dupKeepStrategy}
+                  onChange={(e) => setDupKeepStrategy(e.target.value as DupKeepStrategy)}
+                  aria-label={L("Choose which copy to keep per duplicate group")}
+                  className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                >
+                  <option value="newest">{L("Keep Newest Copy")}</option>
+                  <option value="oldest">{L("Keep Oldest Copy")}</option>
+                  <option value="shortest">{L("Keep Shortest Path")}</option>
+                </select>
+              </label>
               <span className="text-slate-400 hidden sm:inline">
                 {L("Compares the contents of same-size files on this PC, so only true copies are listed.")}
               </span>
@@ -610,9 +652,12 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                   </div>
 
                   <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                    {group.copies.map((copy) => {
+                    {(() => {
+                      const keeperPath = pickKeeperPath(group.copies);
+                      return group.copies.map((copy) => {
                       const excluded = isPathExcluded(copy.path, exclusions);
                       const checked = !excluded && selectedPaths.has(copy.path);
+                      const isKeeper = copy.path === keeperPath;
                       return (
                         <div
                           key={copy.path}
@@ -637,7 +682,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                               </div>
                               <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                                 {L("Modified {modifiedAt}", { modifiedAt: copy.modifiedAt })}
-                                {copy.keepRecommended && (
+                                {isKeeper && (
                                   <span className="ml-2 font-medium text-emerald-600 dark:text-emerald-400">
                                     {L("· Recommended to keep (newest)")}
                                   </span>
@@ -665,7 +710,8 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                           </button>
                         </div>
                       );
-                    })}
+                    });
+                    })()}
                   </div>
                 </div>
               ))}

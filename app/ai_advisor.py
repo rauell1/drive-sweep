@@ -1,4 +1,4 @@
-"""Optional, opt-in AI Cleanup Advisor (Gemini API or local Ollama).
+"""Optional, opt-in AI Cleanup Advisor (NVIDIA NIM API or local Ollama).
 
 Privacy boundary:
 - Disabled by default (`ai_advisor_enabled = False`).
@@ -9,6 +9,7 @@ Privacy boundary:
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -17,7 +18,8 @@ from pathlib import Path
 from app.safety import format_bytes
 from app.storage import get_app_data_dir
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_NVIDIA_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+NVIDIA_API_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 DEFAULT_OLLAMA_URL = "http://localhost:11434"
 DEFAULT_OLLAMA_MODEL = "llama3.2"
 
@@ -56,13 +58,13 @@ def _clamp(value: object, max_len: int) -> str:
 
 
 def _call_llm_json(prompt: str, settings: dict, *, expect_json: bool = True) -> tuple[str, str]:
-    """Call configured AI provider (Gemini or local Ollama) and return (text, model_name)."""
+    """Call configured AI provider (NVIDIA NIM or local Ollama) and return (text, model_name)."""
     if not settings.get("ai_advisor_enabled"):
         raise RuntimeError(
-            "AI Cleanup Advisor is off. Enable it in Settings & Updates and configure a Gemini API key or local Ollama endpoint."
+            "AI Cleanup Advisor is off. Enable it in Settings and configure an NVIDIA API key or local Ollama endpoint."
         )
 
-    provider = str(settings.get("ai_provider", "gemini")).strip().lower()
+    provider = str(settings.get("ai_provider", "nvidia")).strip().lower()
 
     if provider == "ollama":
         base_url = str(settings.get("ai_ollama_url") or DEFAULT_OLLAMA_URL).strip().rstrip("/")
@@ -92,60 +94,81 @@ def _call_llm_json(prompt: str, settings: dict, *, expect_json: bool = True) -> 
             raise RuntimeError("Ollama returned an empty response.")
         return text, f"ollama:{model}"
 
-    # Default: Gemini REST API
+    # Default: NVIDIA NIM OpenAI-compatible Chat Completions API
     api_key = str(settings.get("ai_api_key") or "").strip()
     if not api_key:
         raise RuntimeError(
-            "Gemini API key is not configured. Add your key in Settings & Updates or switch provider to local Ollama."
+            "NVIDIA API key is not configured. Add your free key in Settings or switch provider to local Ollama."
         )
-    model = str(settings.get("ai_model") or DEFAULT_GEMINI_MODEL).strip()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    gen_config: dict = {"temperature": 0.2}
-    if expect_json:
-        gen_config["responseMimeType"] = "application/json"
+    model = str(settings.get("ai_model") or DEFAULT_NVIDIA_MODEL).strip()
+    if model.startswith("gemini"):
+        model = DEFAULT_NVIDIA_MODEL
 
     payload = {
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": gen_config,
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.2,
+        "max_tokens": 1024,
+        "stream": False,
     }
     req = urllib.request.Request(
-        url,
+        NVIDIA_API_URL,
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
-            "x-goog-api-key": api_key,
+            "Accept": "application/json",
+            "Authorization": f"Bearer {api_key}",
         },
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
+        with urllib.request.urlopen(req, timeout=60) as resp:
             body = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = ""
         try:
             err_body = json.loads(exc.read().decode("utf-8"))
-            detail = str(((err_body.get("error") or {}).get("message")) or "")
+            err_obj = err_body.get("error")
+            if isinstance(err_obj, dict):
+                detail = str(err_obj.get("message") or "")
+            else:
+                detail = str(err_body.get("detail") or err_obj or "")
         except Exception:
             detail = str(exc)
-        raise RuntimeError(f"Gemini API error ({exc.code}): {detail or exc.reason}") from exc
+        raise RuntimeError(f"NVIDIA API error ({exc.code}): {detail or exc.reason}") from exc
     except urllib.error.URLError as exc:
-        raise RuntimeError(f"Network error contacting Gemini API: {exc}") from exc
+        raise RuntimeError(f"Network error contacting NVIDIA API: {exc}") from exc
 
-    candidates = body.get("candidates") or []
-    parts = (((candidates[0].get("content") or {}).get("parts")) or []) if candidates else []
-    text = "".join(str(p.get("text") or "") for p in parts).strip()
+    choices = body.get("choices") or []
+    message = (choices[0].get("message") or {}) if choices else {}
+    text = _strip_thinking(str(message.get("content") or "")).strip()
     if not text:
-        raise RuntimeError("Gemini returned an empty response.")
+        raise RuntimeError("NVIDIA API returned an empty response.")
     return text, model
 
 
+def _strip_thinking(raw_text: str) -> str:
+    """Remove <think>...</think> reasoning blocks emitted by reasoning models."""
+    cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.S | re.I)
+    if "<think>" in cleaned.lower():
+        cleaned = re.split(r"<think>", cleaned, flags=re.I)[0]
+    return cleaned.strip()
+
+
 def _extract_json(raw_text: str) -> dict:
-    text = raw_text.strip()
+    text = _strip_thinking(raw_text)
     if text.startswith("```"):
         lines = text.splitlines()
         if len(lines) >= 3:
             text = "\n".join(lines[1:-1]).strip()
-    return json.loads(text)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end > start:
+            return json.loads(text[start : end + 1])
+        raise
 
 
 def advise_storage_item(raw_item: dict, settings: dict) -> dict:

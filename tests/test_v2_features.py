@@ -87,7 +87,7 @@ def test_ai_advisor_is_opt_in_by_default(tmp_path: Path, monkeypatch):
     assert "off" in res["error"].lower()
 
     # Saving AI settings updates state cleanly
-    saved = api.set_ai_settings(True, "ollama", "", "gemini-2.5-flash", "http://localhost:11434", "llama3.2")
+    saved = api.set_ai_settings(True, "ollama", "", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "http://localhost:11434", "llama3.2")
     assert saved["ok"] is True
     assert saved["ai_advisor_enabled"] is True
     assert saved["ai_provider"] == "ollama"
@@ -163,14 +163,24 @@ def test_ai_key_is_sealed_on_disk_and_plain_keys_still_load(tmp_path, monkeypatc
 
     # Saving seals it with DPAPI when available; reading gives the key back either way.
     monkeypatch.setattr(storage, "_dpapi", lambda data, protect: data[::-1])
-    storage.set_ai_settings(True, "gemini", "AIza-new")
+    storage.set_ai_settings(True, "nvidia", "nvapi-new")
     on_disk = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["ai_api_key"]
-    assert on_disk.startswith("dpapi:") and "AIza-new" not in on_disk
-    assert storage.load_settings()["ai_api_key"] == "AIza-new"
+    assert on_disk.startswith("dpapi:") and "nvapi-new" not in on_disk
+    assert storage.load_settings()["ai_api_key"] == "nvapi-new"
 
     # A key sealed for another Windows user cannot be opened and reads as not set.
     monkeypatch.setattr(storage, "_dpapi", lambda data, protect: None)
     assert storage.load_settings()["ai_api_key"] == ""
+
+
+def test_nvidia_nim_reasoning_think_strip_and_json_extract():
+    from app.ai_advisor import _extract_json, _strip_thinking
+
+    raw = '<think>Considering whether C:\\Temp\\foo.log is safe to delete...</think>\n```json\n{"verdict": "safe", "title": "Temp Log"}\n```'
+    assert _strip_thinking(raw).startswith("```json")
+    parsed = _extract_json(raw)
+    assert parsed["verdict"] == "safe"
+    assert parsed["title"] == "Temp Log"
 
 
 def test_real_dpapi_round_trip_on_windows():

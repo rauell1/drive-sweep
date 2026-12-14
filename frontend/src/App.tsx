@@ -96,6 +96,24 @@ function findNodePath(root: StorageNode, targetId: string): StorageNode[] | null
   return null;
 }
 
+function mergeSubtreeIntoNode(
+  root: StorageNode,
+  targetId: string,
+  subtree: StorageNode
+): StorageNode {
+  if (root.id === targetId) {
+    return { ...root, children: subtree.children || [] };
+  }
+  if (!root.children || root.children.length === 0) return root;
+  let changed = false;
+  const nextChildren = root.children.map((c) => {
+    const updated = mergeSubtreeIntoNode(c, targetId, subtree);
+    if (updated !== c) changed = true;
+    return updated;
+  });
+  return changed ? { ...root, children: nextChildren } : root;
+}
+
 function findDirIdForPath(root: StorageNode, targetPath: string): string | null {
   const targetNorm = normPath(targetPath);
   if (normPath(root.path) === targetNorm) return root.id;
@@ -209,7 +227,7 @@ function normalizeSourceId(rootPath: string): string {
 }
 
 export function App() {
-  const [appVersion, setAppVersion] = useState("0.9.2");
+  const [appVersion, setAppVersion] = useState("0.9.3");
   const [isAdmin, setIsAdmin] = useState(false);
   const [dataDir, setDataDir] = useState("");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState(false);
@@ -219,9 +237,9 @@ export function App() {
   const [updateProgress, setUpdateProgress] = useState<UpdateInstallProgress | null>(null);
   const [aiConfig, setAiConfig] = useState<AiAdvisorConfig>({
     enabled: false,
-    provider: "gemini",
+    provider: "nvidia",
     apiKeySet: false,
-    model: "gemini-2.5-flash",
+    model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
     ollamaUrl: "http://localhost:11434",
     ollamaModel: "llama3.2",
   });
@@ -290,6 +308,7 @@ export function App() {
     cleanup_recommended: boolean;
   } | null>(null);
   const [systemLoading, setSystemLoading] = useState(false);
+  const [installerAgeDays, setInstallerAgeDays] = useState(30);
 
   // Duplicates state
   const [duplicates, setDuplicates] = useState<DuplicateGroup[]>([]);
@@ -420,10 +439,10 @@ export function App() {
     }
   }, []);
 
-  const loadSystemTelemetry = useCallback(async () => {
+  const loadSystemTelemetry = useCallback(async (overrideAgeDays?: number) => {
     setSystemLoading(true);
     try {
-      const data = await fetchSystemSnapshot();
+      const data = await fetchSystemSnapshot(overrideAgeDays ?? installerAgeDays);
       setMemory(data.memory);
       setStartup(data.startup || []);
       setSystemSpace(data.systemSpace);
@@ -436,7 +455,7 @@ export function App() {
     } finally {
       setSystemLoading(false);
     }
-  }, [pushToast]);
+  }, [installerAgeDays, pushToast]);
 
   const loadScannedTree = useCallback(
     async (rootPath: string, autoSnapshot = false) => {
@@ -613,9 +632,9 @@ export function App() {
         }));
         setAiConfig({
           enabled: Boolean(info.ai_advisor_enabled),
-          provider: info.ai_provider === "ollama" ? "ollama" : "gemini",
+          provider: info.ai_provider === "ollama" ? "ollama" : "nvidia",
           apiKeySet: Boolean(info.ai_api_key_set),
-          model: info.ai_model || "gemini-2.5-flash",
+          model: info.ai_model || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
           ollamaUrl: info.ai_ollama_url || "http://localhost:11434",
           ollamaModel: info.ai_ollama_model || "llama3.2",
         });
@@ -1229,7 +1248,7 @@ export function App() {
   const handleSaveAiConfig = useCallback(
     async (cfg: {
       enabled: boolean;
-      provider: "gemini" | "ollama";
+      provider: "nvidia" | "ollama";
       apiKey: string;
       model: string;
       ollamaUrl: string;
@@ -1239,7 +1258,7 @@ export function App() {
         const res = await callNative<{
           ok: boolean;
           ai_advisor_enabled: boolean;
-          ai_provider: "gemini" | "ollama";
+          ai_provider: "nvidia" | "ollama";
           ai_api_key_set: boolean;
           ai_model: string;
           ai_ollama_url: string;
@@ -1809,7 +1828,23 @@ export function App() {
                 onMinTilePctChange={(pct) => updateSettings({ minTreemapPct: pct })}
                 isDark={settings.theme === "dark"}
                 exclusions={exclusions}
-                onZoomTo={(node) => setZoomNodeId(node.id)}
+                onZoomTo={async (node) => {
+                  setZoomNodeId(node.id);
+                  if (
+                    node.kind === "dir" &&
+                    node.size > 0 &&
+                    (!node.children || node.children.length === 0)
+                  ) {
+                    try {
+                      const sub = await fetchStorageTree(node.path, 4, 80);
+                      if (sub.tree) {
+                        setTree((prev) => mergeSubtreeIntoNode(prev, node.id, sub.tree!));
+                      }
+                    } catch {
+                      // keep existing node view if subtree fetch fails
+                    }
+                  }
+                }}
                 onAskAdvisor={setAdvisorTarget}
                 onToggleExclusion={handleToggleExclusion}
                 onToggleStageTarget={handleToggleStageTarget}
@@ -1903,7 +1938,12 @@ export function App() {
               systemSpace={systemSpace}
               winsxsReport={winsxsReport}
               loading={systemLoading}
-              onRefresh={loadSystemTelemetry}
+              installerAgeDays={installerAgeDays}
+              onInstallerAgeChange={(days) => {
+                setInstallerAgeDays(days);
+                loadSystemTelemetry(days);
+              }}
+              onRefresh={() => loadSystemTelemetry()}
               onCloseApp={handleCloseApp}
               onToggleStartup={handleToggleStartup}
               onEmptyRecycleBin={handleEmptyRecycleBin}
@@ -1912,6 +1952,8 @@ export function App() {
               onCompactVirtualDisk={handleCompactVirtualDisk}
               onAnalyzeWinSxS={handleAnalyzeWinSxS}
               onRunWinSxSCleanup={handleRunWinSxSCleanup}
+              onQueueCleanup={setCleanupQueue}
+              onOpenInExplorer={handleOpenInExplorer}
             />
           )}
 
@@ -1965,6 +2007,14 @@ export function App() {
                 callNative<{ ok: boolean; error?: string }>("open_log_file")
                   .then((r) => {
                     if (!r?.ok) pushToast("warning", L("Could not open the diagnostics log"), r?.error);
+                  })
+                  .catch(() => undefined)
+              }
+              onClearLog={() =>
+                callNative<{ ok: boolean; error?: string }>("clear_logs")
+                  .then((r) => {
+                    if (r?.ok) pushToast("info", L("Diagnostics log cleared"));
+                    else pushToast("warning", L("Could not clear diagnostics log"), r?.error);
                   })
                   .catch(() => undefined)
               }

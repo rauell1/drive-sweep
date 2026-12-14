@@ -2,7 +2,9 @@ import { L } from "../lib/i18n";
 import React, { useState } from "react";
 import {
   Cpu,
+  FolderOpen,
   HardDrive,
+  Package,
   Power,
   RefreshCw,
   Trash2,
@@ -12,6 +14,7 @@ import {
 import type {
   ActiveSource,
   AppLanguage,
+  CleanupTarget,
   MemoryStatus,
   StartupItem,
   SystemSpaceInfo,
@@ -32,6 +35,8 @@ interface SystemRamViewProps {
     cleanup_recommended: boolean;
   } | null;
   loading: boolean;
+  installerAgeDays: number;
+  onInstallerAgeChange: (days: number) => void;
   onRefresh: () => void;
   onCloseApp: (processName: string, displayName: string) => void;
   onToggleStartup: (id: string, enabled: boolean) => void;
@@ -41,6 +46,8 @@ interface SystemRamViewProps {
   onCompactVirtualDisk: (vhdxPath: string) => void;
   onAnalyzeWinSxS: () => void;
   onRunWinSxSCleanup: () => void;
+  onQueueCleanup: (targets: CleanupTarget[]) => void;
+  onOpenInExplorer: (path: string) => void;
 }
 
 export const SystemRamView: React.FC<SystemRamViewProps> = ({
@@ -51,6 +58,8 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
   systemSpace,
   winsxsReport,
   loading,
+  installerAgeDays,
+  onInstallerAgeChange,
   onRefresh,
   onCloseApp,
   onToggleStartup,
@@ -60,6 +69,8 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
   onCompactVirtualDisk,
   onAnalyzeWinSxS,
   onRunWinSxSCleanup,
+  onQueueCleanup,
+  onOpenInExplorer,
 }) => {
   const [confirmRecycle, setConfirmRecycle] = useState(false);
 
@@ -193,6 +204,18 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
                 <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                   {L("{itemCount} items · {sizeHuman}", { itemCount: systemSpace.recycle_bin.item_count, sizeHuman: systemSpace.recycle_bin.size_human })}
                 </div>
+                {systemSpace.recycle_bin.drives && systemSpace.recycle_bin.drives.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {systemSpace.recycle_bin.drives.map((d) => (
+                      <span
+                        key={d.drive}
+                        className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px] font-mono tabular-nums text-slate-700 dark:text-slate-300"
+                      >
+                        {`${d.drive} ${d.size_human}`}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
               {confirmRecycle ? (
                 <div className="flex items-center gap-1.5">
@@ -369,6 +392,110 @@ export const SystemRamView: React.FC<SystemRamViewProps> = ({
               ))}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Old Download Installers */}
+      {systemSpace?.old_installers && (
+        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
+              <Package className="w-4 h-4 text-blue-500" />
+              {L("Old Download Installers")}
+              <span className="font-mono tabular-nums font-normal text-slate-500 dark:text-slate-400">
+                {`· ${systemSpace.old_installers.count} · ${systemSpace.old_installers.total_human}`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={installerAgeDays}
+                onChange={(e) => onInstallerAgeChange(Number(e.target.value))}
+                aria-label={L("Show installers older than")}
+                className="px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200"
+              >
+                <option value={14}>{L("Installers > 14 days")}</option>
+                <option value={30}>{L("Installers > 30 days")}</option>
+                <option value={90}>{L("Installers > 90 days")}</option>
+              </select>
+              {systemSpace.old_installers.items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onQueueCleanup(
+                      systemSpace.old_installers!.items.map((it) => ({
+                        id: it.path,
+                        label: it.name,
+                        path: it.path,
+                        sizeBytes: it.size_bytes,
+                        safety: "safe",
+                        reason: L("Old installer in Downloads ({ageDays} days old)", { ageDays: it.age_days }),
+                      }))
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-blue-600 text-white hover:bg-blue-700"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {L("Clean All")}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {systemSpace.old_installers.items.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+              {L("No old installers found in Downloads for this age threshold.")}
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/70 max-h-72 overflow-y-auto">
+              {systemSpace.old_installers.items.map((item) => (
+                <div
+                  key={item.path}
+                  className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                      {item.name}
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {L("{ageDays} days old · {path}", { ageDays: item.age_days, path: item.path })}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono tabular-nums font-medium text-slate-800 dark:text-slate-200">
+                      {item.size_human}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenInExplorer(item.path)}
+                      title={L("Show in File Explorer")}
+                      aria-label={L("Show in File Explorer")}
+                      className="p-1 rounded text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onQueueCleanup([
+                          {
+                            id: item.path,
+                            label: item.name,
+                            path: item.path,
+                            sizeBytes: item.size_bytes,
+                            safety: "safe",
+                            reason: L("Old installer in Downloads ({ageDays} days old)", { ageDays: item.age_days }),
+                          },
+                        ])
+                      }
+                      className="px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      {L("Clean")}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
