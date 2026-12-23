@@ -5,19 +5,21 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/images/quick-clean-light.png">
-    <img src="docs/images/quick-clean-dark.png" alt="DriveSweep Quick Clean showing 24.74 GB of cleanup items grouped by category, with a category chart and a Clean button" width="900">
+    <img src="docs/images/quick-clean-dark.png" alt="DriveSweep Quick Clean listing temporary files and app caches by category, each rated Safe or Review, with 13.24 GB selected" width="900">
   </picture>
 </p>
 
 <details>
-<summary><strong>See it in action</strong> (15 second demo and more screenshots)</summary>
+<summary><strong>See it in action</strong> (more screenshots)</summary>
 
 <p align="center">
-  <img src="docs/images/quick-clean-demo.gif" alt="Animated demo: reviewing Quick Clean results, confirming, and moving 18.54 GB to the Recycle Bin" width="800">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/disk-map-light.png">
+    <img src="docs/images/disk-map-dark.png" alt="Overview page: storage by category and a zoomable map of everything on a drive" width="880">
+  </picture>
 </p>
 <p align="center">
-  <img src="docs/images/confirm-dark.png" alt="Confirmation window listing every selected item and its size before anything is moved to the Recycle Bin" width="440">
-  <img src="docs/images/cleanup-complete-light.png" alt="Cleanup complete summary in light mode" width="440">
+  <img src="docs/images/confirm-dark.png" alt="Review panel listing every selected item and its size, with Recycle Bin or Delete Forever, before anything is removed" width="880">
 </p>
 <p align="center">
   <picture>
@@ -33,8 +35,8 @@
 - **Works on any Windows PC:** Automatically finds Windows temporary files, Windows Update leftovers, Microsoft Store app caches, browser caches (Edge, Chrome, Firefox, Brave, Opera), everyday app caches (Teams, Discord, Spotify, Slack, Zoom, Steam, Epic Games, Office), and any installed desktop app caches on your computer. Optional coding and AI caches are also detected automatically only if you use those tools.
 - **Designed for safety:** Personal folders (`Downloads`, `OneDrive`, `Documents`, `Pictures`, `Videos`, `Music`, `Desktop`) are never auto-selected by Quick Clean. Use **Bloat & Large Files** to inspect big files, folders and leftover bloat across `Downloads`, user spaces and all drives; every item stays unchecked until you select it. Windows system folders and other user accounts are blocked, important files ask for your confirmation first, and cleanup defaults to the **Recycle Bin** so you can usually restore files (see [Limits](#limits-please-read)).
 - **Light and Dark Mode:** Switch themes anytime from the top-left corner.
-- **Five languages:** English, Spanish, French, German and Portuguese. Choose yours in **Settings & Updates**.
-- **Private by design:** Every scan, setting, and cleanup record stays on your own computer. Nothing is uploaded. The only network use is the optional update check, which is off by default (see [Privacy](#privacy)).
+- **Five languages:** English, Spanish, French, German and Portuguese. Choose yours in **Settings**.
+- **Private by design:** Scans, settings and cleanup records stay on your own computer. The internet is used only for two optional features, both off by default: the update check and the AI Cleanup Advisor (see [Privacy](#privacy)).
 - **Least privilege:** DriveSweep runs as a standard user. It asks for Administrator rights only when you choose **Restart as Admin** for system level tasks.
 
 ---
@@ -48,7 +50,7 @@ DriveSweep runs on 64 bit Windows 10 (1809 or later) and Windows 11, including W
 ### Option A: Windows Installer (Recommended)
 
 1. Open the **[GitHub Releases](https://github.com/rauell1/drive-sweep/releases)** page.
-2. Under the latest release (**Assets** section at the bottom), click **`DriveSweep-Setup-0.9.3.exe`** (or the newest version listed) to download it.
+2. Under the latest release (**Assets** section at the bottom), click **`DriveSweep-Setup-0.10.0.exe`** (or the newest version listed) to download it.
 3. Open your `Downloads` folder and double-click the downloaded `DriveSweep-Setup-...exe` file.
 4. **If Windows shows a "Windows protected your PC" (SmartScreen) blue popup:**
    - DriveSweep releases are not code signed yet (see [Code Signing Policy](#code-signing-policy)), so Windows shows this for a publisher it does not know. Before running, you can [verify the download](#verifying-downloads) against `SHA256SUMS.txt` and its build provenance.
@@ -68,12 +70,12 @@ DriveSweep runs on 64 bit Windows 10 (1809 or later) and Windows 11, including W
 
 ### 1. Quick Clean (Easiest Way to Free Space)
 1. When DriveSweep opens, **Quick Clean** scans your PC automatically for safe, regenerable temporary files and app caches.
-2. Each item is grouped clearly (`Windows & Temp`, `Web Browsers`, `Desktop Apps`, `AI & Coding Tools`, `Dev Editors & Packages`, `Custom Folders`, `Other App Caches`) and labeled **Safe** or **Caution**.
-3. Click **+ Add Custom Folder** anytime to save any custom cleanup folder to your **Custom Folders** list (critical Windows system folders stay blocked).
-4. Turn toggles on or off for any item you want to clean or skip. Click **Open Folder** on any row to inspect the actual folder in Windows Explorer before deleting.
-5. Look at the bottom bar: keep **Recycle Bin (Safe)** selected (recommended), then click the blue **Clean** button and confirm.
-   - Want a record first? Click **Review Selected**, then **Export List (CSV)** or **Export List (JSON)** to save exactly what would be removed. Exporting deletes nothing.
-   - Changed your mind afterwards? Open **Cleanup Log** and click **Undo Last Cleanup** to put the files from your last Recycle Bin cleanup back where they were.
+2. Each item is grouped clearly (`Windows & Temp`, `Web Browsers`, `Desktop Apps`, `AI & Coding Tools`, `Dev Editors & Packages`, `Custom Folders`, `Other App Caches`) and labeled **Safe** or **Review**. Only recognised caches and temporary items are called Safe.
+3. Click **Add Custom Folder** anytime to save any custom cleanup folder to your **Custom Folders** list (critical Windows system folders stay blocked).
+4. Tick the items you want to clean. Use **Safe Only**, **Review** or the search box to narrow the list, and the shield button to always keep an item.
+5. Click **Review & Clean Selected** in the bar at the bottom. Check the list, keep **Recycle Bin (Safe)** selected (recommended), and confirm.
+   - Want a record first? In that review, click **Export CSV** to save exactly what would be removed. Exporting deletes nothing.
+   - Changed your mind afterwards? Open **Cleanup Log** and click **Undo** to put the files from a Recycle Bin cleanup back where they were.
 6. Windows system temp folders (such as `C:\Windows\Temp` and Windows Update downloads) need Administrator rights. Click **Restart as Admin** in the sidebar when you want to include them.
 
 ### 2. Overview & Interactive Disk Map (Treemap & Sunburst)
@@ -86,7 +88,7 @@ DriveSweep runs on 64 bit Windows 10 (1809 or later) and Windows 11, including W
 
 ### 3. Dev Projects, Explorer & Bloat, Duplicates & Trends
 - **Dev Projects:** Groups coding repositories across scanned drives by manifest (`package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`, `pom.xml`, `build.gradle`), compares source vs. rebuildable cache weight (`node_modules`, `.venv`, `target`, `.next`, `dist`), shows project idle days and exact rebuild commands, and lets you stage stale caches (`>90d`) in one click.
-- **Explorer & Bloat:** Six focused views in one workspace:
+- **Explorer & Bloat:** Six views in one workspace:
   - **All-Drives Bloat:** Scans every local fixed drive for leftover installers, temporary dumps, stale build caches, and cross-drive duplicates.
   - **Largest Files** & **Dev & Cache Bloat:** Filterable, sortable tables across the entire scanned drive.
   - **Find Any File:** Paginated full-drive search by filename, extension (e.g. `.iso`, `.mp4`), minimum size in MB, category, or age (`>30d` to `>1 year`).
@@ -104,7 +106,7 @@ Click **System & RAM** in the sidebar.
 - **Apps using the most memory:** Each program once, with all its processes added together, sized by the memory it uses on its own, like the Memory column in Task Manager. Memory shared between processes is not counted several times, so browsers are not overstated. Windows processes and other accounts are labelled.
 - DriveSweep does not "boost" or trim memory: Windows manages RAM well by itself, and forcing memory out only makes apps slower while they load it back. If memory is running low, closing an app you are not using is what helps.
 - **Close App:** Asks every window of an app to close, exactly like clicking its X button, after you confirm. The app can ask you to save, and anything it does not close stays open: DriveSweep never force-kills it. Only apps running under your own account can be closed; Windows system processes, services and other accounts are never touched.
-- **Startup Programs:** Turn programs that start with Windows on or off. This uses the same setting as Task Manager's Startup tab, so nothing is deleted and you can turn an entry back on at any time. Entries for all users need Administrator rights.
+- **Startup Programs:** Turn programs that start with Windows on or off. The list covers the Run entries (64 and 32 bit) and the Startup folders, and uses the same setting as Task Manager's Startup tab, so nothing is deleted and you can turn an entry back on at any time. Entries for all users need Administrator rights.
 
 **Windows space:**
 - **Windows Recycle Bin:** View total size, per-drive Recycle Bin breakdown chips, and item count, open Recycle Bin directly, or empty it after confirmation (and record the cleanup in Cleanup Log).
@@ -113,14 +115,14 @@ Click **System & RAM** in the sidebar.
 - **Hibernation & Virtual Disks:** View `hiberfil.sys` size, enable/disable Windows hibernation in one click, inspect WSL2 / Docker `.vhdx` virtual disks with proportional usage bars, reveal files in Explorer, and run one-click **Shrink Disk** compaction right inside the app. Shrinking first runs `wsl --shutdown`, which closes every running Linux distribution and Docker Desktop's engine, so DriveSweep asks you to confirm first.
 
 ### 5. Always Keep, Cleanup Log, Undo & Scheduled Tasks
-- **Always Keep:** Protect any folder or file from deletion across Quick Clean, Bloat & Large Files, Drive Scanner, and Duplicates by clicking **Keep** on any row, or by opening **Always Keep** in the sidebar and clicking **+ Add Folder...**. You can remove protected paths from this list anytime.
+- **Always Keep:** Protect any folder or file from deletion across every page by clicking **Keep** on any row, or by opening **Always Keep** in the sidebar and clicking **+ Add Folder...**. You can remove protected paths from this list anytime.
 - **Cleanup Log:** Shows a local record of past cleanups on your PC, with the lifetime space freed. Emptying the Recycle Bin is listed but not added to that total, so the same files are never counted twice.
-- **Undo Last Cleanup:** Puts the files from your most recent Recycle Bin cleanup back in their original folders. Earlier Recycle Bin cleanups have their own **Undo** button in the log while their files are still in the Recycle Bin. It only restores items that cleanup moved, and never overwrites a file that exists again; anything it cannot restore stays in the Recycle Bin. A cleanup made with **Delete Forever** cannot be undone.
-- **Settings & Updates:** Switch UI language (`English`, `Español`, `Français`, `Deutsch`, `Português`), set up the optional schedule, verify local storage privacy, and check or install updates via GitHub Releases Setup.
-- **Optional schedule (Windows Task Scheduler):** Off by default. It can warn you when a drive runs low on space, and, if you also tick **Also clean Safe items automatically**, move the Quick Clean items marked **Safe** and recommended to the Recycle Bin on the same schedule. Always Keep items, items whose app is running, **Caution** items and your custom folders are skipped, and every run appears in the Cleanup Log, where you can undo it.
+- **Undo:** Puts the files from your most recent Recycle Bin cleanup back in their original folders. Earlier Recycle Bin cleanups have their own **Undo** button in the log while their files are still in the Recycle Bin. It only restores items that cleanup moved, and never overwrites a file that exists again; anything it cannot restore stays in the Recycle Bin. A cleanup made with **Delete Forever** cannot be undone.
+- **Settings:** Switch UI language (`English`, `Español`, `Français`, `Deutsch`, `Português`), set up the optional schedule, verify local storage privacy, and check or install updates via GitHub Releases Setup.
+- **Optional schedule (Windows Task Scheduler):** Off by default. It can warn you when a drive runs low on space, and, if you also tick **Also clean Safe items automatically**, move the Quick Clean items marked **Safe** and recommended to the Recycle Bin on the same schedule. Always Keep items, items whose app is running, **Review** items and your custom folders are skipped, and every run appears in the Cleanup Log, where you can undo it.
 
 ### 6. Updates
-Open **Settings & Updates** (left sidebar) -> **Check for Updates**. DriveSweep checks GitHub Releases over HTTPS and updates **the copy you are running**:
+Open **Settings** (left sidebar) -> **Check for Updates**. DriveSweep checks GitHub Releases over HTTPS and updates **the copy you are running**:
 
 | How you run DriveSweep | What gets downloaded | What happens |
 | --- | --- | --- |
@@ -160,7 +162,7 @@ These protections reduce risk; they do not remove it. You decide what is removed
 
 ## Diagnostics & Winget Packaging
 
-- **Crash & Diagnostics Log:** Rotating logs (`drivesweep.log`, up to 1 MB x 3 backups) are stored in `%LOCALAPPDATA%\DriveSweep\drivesweep.log` and capture unhandled Python exceptions and UI `window.onerror` / `unhandledrejection` events. Logs can contain file and folder paths. Open them from **Settings & Updates -> Open Diagnostics Log**, or erase them with **Clear Logs**.
+- **Crash & Diagnostics Log:** Rotating logs (`drivesweep.log`, up to 1 MB x 3 backups) are stored in `%LOCALAPPDATA%\DriveSweep\drivesweep.log` and capture unhandled Python exceptions and UI `window.onerror` / `unhandledrejection` events. Logs can contain file and folder paths. Open them from **Settings -> Open Diagnostics Log**, or erase them with **Clear Diagnostics Log**.
 - **Winget:** manifests live in `packaging/winget/` (schema 1.12.0). See [packaging/winget/README.md](packaging/winget/README.md) for how to submit DriveSweep to the winget community repository so users can run `winget install rauell1.DriveSweep`.
 
 ## Code Signing Policy
@@ -177,11 +179,11 @@ Every release includes three ways to check that a file is genuine and unchanged:
 
 1. **Checksum.** In PowerShell, compare the file's hash with the matching line in `SHA256SUMS.txt` from the same release:
    ```powershell
-   (Get-FileHash .\DriveSweep-Setup-0.9.3.exe -Algorithm SHA256).Hash.ToLower()
+   (Get-FileHash .\DriveSweep-Setup-0.10.0.exe -Algorithm SHA256).Hash.ToLower()
    ```
 2. **Build provenance.** Proves the file was built by this repository's GitHub Actions workflow from a specific commit (requires the [GitHub CLI](https://cli.github.com)):
    ```powershell
-   gh attestation verify .\DriveSweep-Setup-0.9.3.exe --repo rauell1/drive-sweep
+   gh attestation verify .\DriveSweep-Setup-0.10.0.exe --repo rauell1/drive-sweep
    ```
 3. **Software bill of materials.** `DriveSweep-sbom.cdx.json` lists every bundled Python package and version.
 
@@ -198,7 +200,7 @@ DriveSweep's built in updater does the checksum check automatically before insta
 
 ## Privacy
 
-DriveSweep has no accounts, analytics, telemetry or ads. Scans, settings, history and logs stay in `%LOCALAPPDATA%\DriveSweep` on your own device and are never uploaded. The only network use is the **optional** update check (off by default), which sends a standard HTTPS request to GitHub; GitHub sees your IP address and the DriveSweep version, under GitHub's own privacy statement. Read the full [Privacy Policy](PRIVACY.md).
+DriveSweep has no accounts, analytics, telemetry or ads. Scans, settings, history and logs stay in `%LOCALAPPDATA%\DriveSweep` on your own device. Two optional features use the internet, and both are **off by default**: the update check sends a standard HTTPS request to GitHub, which sees your IP address and the DriveSweep version, and the AI Cleanup Advisor sends the paths, names, sizes and ages of the items you ask about to NVIDIA, or only to your own PC if you choose Ollama. File contents are never sent. Read the full [Privacy Policy](PRIVACY.md).
 
 ---
 

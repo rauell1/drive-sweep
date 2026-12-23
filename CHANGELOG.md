@@ -6,6 +6,43 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-23
+
+A line by line review of the whole app: the cleaning engine, the interface, the installer and the build. The look stays the same.
+
+### Safety
+- **Only recognised caches and temporary items are called Safe.** Before, any ordinary file, such as a song or a document outside your personal folders, was labelled Safe. Everything DriveSweep does not recognise now says **Review**, with the reason.
+- **Permanent actions are confirmed twice.** Delete Forever, emptying the Recycle Bin, Docker cleanup and the WinSxS cleanup are refused by the cleaning engine itself unless you confirmed them in the window.
+- **A duplicate group always keeps one copy.** The last remaining copy cannot be ticked, in any view.
+- **Startup entries** can only be changed if they exist, and nothing is ever deleted.
+
+### Privacy
+- **The AI Advisor no longer sends your Windows account name.** Your user folder is sent as `%USERPROFILE%`. The advisor stays off until you turn it on.
+- The privacy policy and the notes in the app now list exactly what the optional AI Advisor sends, and to whom. The earlier policy did not mention it.
+- A saved AI key can be removed in Settings.
+
+### Added
+- **Startup Programs now lists everything Task Manager does:** 32 bit programs and the Startup folders were missing.
+- **A selection bar** stays in view with the number of selected items, their size and the Clean button.
+- **Works in small windows and at high display scaling.** The sidebar shrinks to icons, then to a menu, and tables, buttons and dialogs fit down to 480 pixels wide.
+- `Shift+Enter` in the Command Palette asks the AI Advisor about the highlighted item.
+- Loading, empty and error messages on every page, instead of blank panels or errors that went unseen.
+
+### Changed
+- **Smoother with big drives.** Pages load when you open them, long lists show more on request, progress checks wait for the previous answer, and searches start when you stop typing.
+- **Finishing a scan no longer pulls you back to Overview** if you moved to another page while it ran.
+- Quick Clean remembers what you ticked after a rescan. Only newly found Safe items are ticked for you.
+- **Dev Projects** come only from the scan itself, not from guesses based on folder names.
+- **Trends & Diff** no longer calls a folder new or removed when it was only too small to be in the saved list.
+- Better contrast in the light theme, and full keyboard and screen reader support in every dialog. axe reports no WCAG 2.1 AA issues on the pages and dialogs checked, in either theme.
+- About 100 more phrases translated into Spanish, French, German and Portuguese.
+
+### Security and build
+- Every Python, npm and GitHub Actions dependency is on its newest version. pywebview 6.2.1 or later is now required.
+- CI also checks the interface's npm packages for known vulnerabilities, and a release waits for the interface checks. Dependabot now covers npm.
+- `THIRD_PARTY_NOTICES.txt` includes the licenses of the interface components (React, Lucide, Tailwind CSS).
+- Setup removes the previous version's interface files when it upgrades.
+
 ## [0.9.3] - 2026-12-14
 
 ### Added
@@ -238,7 +275,8 @@ When you release, `scripts/bump_version.py` turns the **Unreleased** section int
 ## 0.2.0 to 0.2.8 - 2026-11-15
 - First public release with Administrator mode and CI (0.2.0), then local only privacy guarantees, a SHA-256 verified updater, wider cache detection and interface polish.
 
-[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/rauell1/drive-sweep/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/rauell1/drive-sweep/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/rauell1/drive-sweep/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/rauell1/drive-sweep/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/rauell1/drive-sweep/compare/v0.9.0...v0.9.1

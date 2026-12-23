@@ -65,6 +65,7 @@ In **Settings > Advanced Security** (called **Code security** on some accounts),
 ## Dependencies
 
 - **Python packages** are installed only from the hash locked [`requirements-dev.lock`](../requirements-dev.lock). Every Monday the **Refresh dependency lock** workflow moves it to the newest allowed versions, installs them, runs the tests and the vulnerability audit on Windows, refreshes `THIRD_PARTY_NOTICES.txt`, and only then opens a pull request. Pull requests opened by a workflow do not start CI by themselves, which is why the workflow tests first; merge it with the admin bypass. To refresh by hand: `python scripts\refresh_lock.py --upgrade` (needs [uv](https://docs.astral.sh/uv/)).
+- **npm packages** (the interface) are locked in `frontend/package-lock.json`. Dependabot opens one grouped pull request a week. Run `npm ci` and `npm run build` in `frontend`, then `python scripts\collect_licenses.py`, and commit `app/ui` and `THIRD_PARTY_NOTICES.txt` to that pull request, or its interface check fails.
 - **GitHub Actions** are pinned to commit SHAs. Dependabot opens one grouped pull request a week when new versions exist. Before merging a major version, check that the action's inputs we use still exist.
 
 ## Test builds
