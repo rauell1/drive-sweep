@@ -31,7 +31,7 @@ def _clean_item(raw: dict) -> dict | None:
         size = max(0, int(raw.get("size_bytes") or 0))
     except (TypeError, ValueError):
         size = 0
-    risk = str(raw.get("risk_level") or "safe").lower()
+    risk = str(raw.get("risk_level") or "caution").lower()
     return {
         "name": str(raw.get("label") or raw.get("name") or Path(path).name)[:500],
         "path": path[:4000],

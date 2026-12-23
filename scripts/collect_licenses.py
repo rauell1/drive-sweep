@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata as md
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,6 +30,10 @@ RUNTIME_PACKAGES = (
     "Send2Trash",
     "psutil",
 )
+
+# npm packages whose code ends up in the built interface (app/ui).
+INTERFACE_PACKAGES = ("react", "react-dom", "scheduler", "lucide-react", "tailwindcss")
+INTERFACE_MARK = "\n========================================================================\nInterface components (app/ui)\n"
 
 # proxy_tools is published only as a source package, so its metadata may be missing
 # when notices are generated from a folder of Windows wheels.
@@ -114,6 +119,27 @@ def _license_texts(dist: md.Distribution) -> list[tuple[str, str]]:
     return texts
 
 
+def interface_notices(modules: Path, existing: Path) -> str:
+    """Licenses of the packages in the interface bundle, read from frontend/node_modules.
+
+    Without node_modules (only the Python side is being refreshed) the section already in the
+    notices file is kept.
+    """
+    if not all((modules / name / "package.json").is_file() for name in INTERFACE_PACKAGES):
+        old = existing.read_text(encoding="utf-8") if existing.is_file() else ""
+        mark = old.find(INTERFACE_MARK)
+        if mark < 0:
+            raise SystemExit("Run npm ci in frontend first, so the interface licenses can be collected.")
+        return old[mark:].rstrip() + "\n"
+    parts = [INTERFACE_MARK.rstrip("\n")]
+    for name in INTERFACE_PACKAGES:
+        meta = json.loads((modules / name / "package.json").read_text(encoding="utf-8"))
+        text = (modules / name / "LICENSE").read_text(encoding="utf-8").strip()
+        parts.append("\n------------------------------------------------------------------------")
+        parts.append(f"{name} {meta['version']}\nLicense: {meta['license']}\n\n[LICENSE]\n{text}")
+    return "\n".join(parts).rstrip() + "\n"
+
+
 def build_notices(search_path: str | None = None) -> str:
     paths = [search_path] if search_path else None
     parts = [HEADER, STATIC_SECTIONS]
@@ -148,7 +174,8 @@ def main() -> None:
     ap.add_argument("--path", help="Folder to read package metadata from (default: current environment)")
     ap.add_argument("--out", default=str(ROOT / "THIRD_PARTY_NOTICES.txt"))
     args = ap.parse_args()
-    Path(args.out).write_text(build_notices(args.path), encoding="utf-8")
+    interface = interface_notices(ROOT / "frontend" / "node_modules", ROOT / "THIRD_PARTY_NOTICES.txt")
+    Path(args.out).write_text(build_notices(args.path) + interface, encoding="utf-8")
     print(f"Wrote {args.out}")
 
 

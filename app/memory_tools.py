@@ -10,7 +10,6 @@ from __future__ import annotations
 import ctypes
 import os
 import struct
-from collections import defaultdict
 from ctypes import wintypes
 
 import psutil
@@ -409,87 +408,117 @@ def close_app_group(process_name: str, confirmed: bool = False, wait_seconds: fl
     return result
 
 
-
-_RUN_LOCATIONS = [
-    ("hkcu", "Current User", r"Software\Microsoft\Windows\CurrentVersion\Run", r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"),
-    ("hklm", "All Users (Admin)", r"Software\Microsoft\Windows\CurrentVersion\Run", r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"),
-]
-
+_APPROVED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved"
+_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 # Scope names shown in the startup list (translated in the interface).
 STARTUP_SCOPE_PHRASES = ("Current User", "All Users (Admin)")
+_USER, _EVERYONE = STARTUP_SCOPE_PHRASES
+
+# The same four places Task Manager lists. Each has its own on or off list under StartupApproved.
+# id prefix: (hive, label, Run key or None, startup folder or None, StartupApproved subkey)
+_STARTUP_SOURCES: dict[str, tuple[str, str, str | None, tuple[str, str] | None, str]] = {
+    "hkcu": ("HKEY_CURRENT_USER", _USER, _RUN_KEY, None, "Run"),
+    "hklm": ("HKEY_LOCAL_MACHINE", _EVERYONE, _RUN_KEY, None, "Run"),
+    "hklm32": (
+        "HKEY_LOCAL_MACHINE",
+        _EVERYONE,
+        r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+        None,
+        "Run32",
+    ),
+    "folder": (
+        "HKEY_CURRENT_USER",
+        _USER,
+        None,
+        ("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Startup"),
+        "StartupFolder",
+    ),
+    "allfolder": (
+        "HKEY_LOCAL_MACHINE",
+        _EVERYONE,
+        None,
+        ("PROGRAMDATA", r"Microsoft\Windows\Start Menu\Programs\Startup"),
+        "StartupFolder",
+    ),
+}
 
 
-def _read_approved_map(root_hive, approved_subkey: str) -> dict[str, bool]:
-    if winreg is None:
-        return {}
-    out: dict[str, bool] = {}
+def _enum_values(hive, subkey: str) -> list[tuple[str, object]]:
+    """Every (name, value) under a registry key, or nothing when it does not exist."""
+    out: list[tuple[str, object]] = []
     try:
-        with winreg.OpenKey(root_hive, approved_subkey, 0, winreg.KEY_READ) as key:
-            idx = 0
+        with winreg.OpenKey(hive, subkey, 0, winreg.KEY_READ) as key:
             while True:
-                try:
-                    name, val, _ = winreg.EnumValue(key, idx)
-                    idx += 1
-                    if isinstance(val, bytes) and len(val) >= 1:
-                        # 0x02 or 0x06 = enabled; 0x03 or 0x07 = disabled
-                        out[name.lower()] = (val[0] & 0x01) == 0
-                except OSError:
-                    break
-    except OSError:
+                name, value, _kind = winreg.EnumValue(key, len(out))
+                out.append((name, value))
+    except OSError:  # also how the registry says there are no more values
         pass
     return out
 
 
+def _read_approved_map(hive, approved_subkey: str) -> dict[str, bool]:
+    # First byte: 0x02 or 0x06 means enabled, 0x03 or 0x07 means disabled.
+    return {
+        name.lower(): (value[0] & 0x01) == 0
+        for name, value in _enum_values(hive, approved_subkey)
+        if isinstance(value, bytes) and value
+    }
+
+
+def _startup_folder_entries(location: tuple[str, str]) -> list[tuple[str, object]]:
+    base = os.environ.get(location[0])
+    if not base:
+        return []
+    try:
+        with os.scandir(os.path.join(base, location[1])) as entries:
+            return [(e.name, e.path) for e in entries if e.name.lower() != "desktop.ini" and e.is_file()]
+    except OSError:
+        return []
+
+
 def get_startup_items() -> list[dict]:
-    """List Windows Startup Run entries and whether each is enabled via StartupApproved."""
+    """Programs that start with Windows (Run keys and Startup folders), and whether each is on."""
     if os.name != "nt" or winreg is None:
         return []
     items: list[dict] = []
-    for scope, scope_label, run_subkey, approved_subkey in _RUN_LOCATIONS:
-        hive = winreg.HKEY_CURRENT_USER if scope == "hkcu" else winreg.HKEY_LOCAL_MACHINE
-        approved = _read_approved_map(hive, approved_subkey)
-        try:
-            with winreg.OpenKey(hive, run_subkey, 0, winreg.KEY_READ) as key:
-                idx = 0
-                while True:
-                    try:
-                        name, command, _ = winreg.EnumValue(key, idx)
-                        idx += 1
-                        enabled = approved.get(name.lower(), True)
-                        items.append(
-                            {
-                                "id": f"{scope}:{name}",
-                                "scope": scope,
-                                "scope_label": scope_label,
-                                "name": name,
-                                "command": str(command),
-                                "enabled": bool(enabled),
-                            }
-                        )
-                    except OSError:
-                        break
-        except OSError:
-            continue
+    for scope, (hive_name, label, run_key, folder, approved_name) in _STARTUP_SOURCES.items():
+        hive = getattr(winreg, hive_name)
+        approved = _read_approved_map(hive, f"{_APPROVED}\\{approved_name}")
+        entries = _enum_values(hive, run_key) if run_key else _startup_folder_entries(folder)
+        for name, command in entries:
+            if not name:
+                continue  # a key's unnamed default value is not a startup entry
+            items.append(
+                {
+                    "id": f"{scope}:{name}",
+                    "scope": scope,
+                    "scope_label": label,
+                    "name": name[:-4] if folder and name.lower().endswith(".lnk") else name,
+                    "command": str(command),
+                    "enabled": approved.get(name.lower(), True),
+                }
+            )
     items.sort(key=lambda x: (not x["enabled"], x["name"].lower()))
     return items
 
 
 def set_startup_item_enabled(item_id: str, enabled: bool) -> dict:
-    """Enable or disable a Windows Startup Run entry using StartupApproved\\Run."""
+    """Turn a startup entry on or off the way Task Manager does. Nothing is ever deleted."""
     if os.name != "nt" or winreg is None:
         return {"ok": False, "error": "Startup management is Windows-only."}
-    if ":" not in (item_id or ""):
+    # Only entries that exist now, so a stray id cannot write a new value to the registry.
+    item = next((i for i in get_startup_items() if i["id"] == item_id), None)
+    if item is None:
         return {"ok": False, "error": "Invalid startup item ID."}
     scope, name = item_id.split(":", 1)
-    if scope not in ("hkcu", "hklm") or not name:
-        return {"ok": False, "error": "Invalid startup item ID."}
-    hive = winreg.HKEY_CURRENT_USER if scope == "hkcu" else winreg.HKEY_LOCAL_MACHINE
-    approved_subkey = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
-    # Standard 12-byte Windows StartupApproved binary blob
-    blob = struct.pack("<II I", 2 if enabled else 3, 0, 0)
+    hive_name, _label, _run, _folder, approved_name = _STARTUP_SOURCES[scope]
+    # Standard 12 byte StartupApproved value.
+    blob = struct.pack("<III", 2 if enabled else 3, 0, 0)
     try:
-        with winreg.CreateKeyEx(hive, approved_subkey, 0, winreg.KEY_SET_VALUE) as key:
+        with winreg.CreateKeyEx(
+            getattr(winreg, hive_name), f"{_APPROVED}\\{approved_name}", 0, winreg.KEY_SET_VALUE
+        ) as key:
             winreg.SetValueEx(key, name, 0, winreg.REG_BINARY, blob)
         return {"ok": True, "id": item_id, "enabled": bool(enabled)}
     except PermissionError:

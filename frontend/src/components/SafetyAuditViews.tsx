@@ -133,6 +133,8 @@ export const ExclusionsView: React.FC<ExclusionsViewProps> = ({
 interface HistoryViewProps {
   lang: AppLanguage;
   history: CleanupLogEntry[];
+  /** Space reclaimed by every cleanup ever made, kept by the app even when the log is trimmed. */
+  lifetimeFreedBytes: number;
   undoCandidates: Record<string, { item_count: number; size_human: string }>;
   onUndoCleanup: (timestamp: string) => void;
   onClearHistory: () => void;
@@ -142,15 +144,19 @@ interface HistoryViewProps {
 export const HistoryView: React.FC<HistoryViewProps> = ({
   lang,
   history,
+  lifetimeFreedBytes,
   undoCandidates,
   onUndoCleanup,
   onClearHistory,
   onOpenRecycleBin,
 }) => {
-  const lifetimeFreed = history.reduce(
-    (acc, h) => (h.mode === "restore" ? acc : acc + h.freedBytes),
-    0
-  );
+  const [shown, setShown] = useState(50);
+  const modeLabel: Record<CleanupLogEntry["mode"], string> = {
+    recycle: L("Recycle Bin"),
+    permanent: L("Deleted Forever"),
+    restore: L("Restored"),
+    system: L("Windows tool"),
+  };
 
   return (
     <div className="space-y-5 max-w-5xl">
@@ -161,8 +167,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             {L("Every cleanup is logged on this PC.")}{" "}
-            <span className="font-mono tabular-nums font-medium text-emerald-600 dark:text-emerald-400">
-              {L("{lifetimeFreed} total reclaimed", { lifetimeFreed: formatBytes(lifetimeFreed) })}
+            <span className="font-mono tabular-nums font-medium text-emerald-700 dark:text-emerald-400">
+              {L("{lifetimeFreed} total reclaimed", { lifetimeFreed: formatBytes(lifetimeFreedBytes) })}
             </span>
           </p>
         </div>
@@ -197,20 +203,20 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
-            {history.map((entry) => {
-              const undoInfo = entry.demoTimestamp ? undoCandidates[entry.demoTimestamp] : undefined;
+            {history.slice(0, shown).map((entry) => {
+              const undoInfo = undoCandidates[entry.timestamp];
               return (
                 <div key={entry.id} className="px-4 py-3 space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                       <span className="font-semibold text-slate-900 dark:text-slate-100">
-                        {entry.action}
+                        {L(entry.action)}
                       </span>
                       <span className="text-slate-300 dark:text-slate-700">·</span>
                       <span className="text-slate-600 dark:text-slate-300">{entry.sourceLabel}</span>
                       <span className="text-slate-300 dark:text-slate-700">·</span>
-                      <span className="font-mono text-slate-500 dark:text-slate-400 uppercase text-[11px]">
-                        {entry.mode}
+                      <span className="font-mono text-slate-500 dark:text-slate-400 text-[11px]">
+                        {modeLabel[entry.mode]}
                       </span>
                       <span className="text-slate-300 dark:text-slate-700">·</span>
                       <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
@@ -219,13 +225,18 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2.5">
-                      <span className="font-mono tabular-nums text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                      <span className="font-mono tabular-nums text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                         {entry.mode === "restore" ? L("Restored") : formatBytes(entry.freedBytes)}
                       </span>
-                      {undoInfo && entry.demoTimestamp && (
+                      {entry.failedCount > 0 && (
+                        <span className="text-xs text-amber-700 dark:text-amber-400">
+                          {L("{count} left in place", { count: entry.failedCount })}
+                        </span>
+                      )}
+                      {undoInfo && (
                         <button
                           type="button"
-                          onClick={() => onUndoCleanup(entry.demoTimestamp!)}
+                          onClick={() => onUndoCleanup(entry.timestamp)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60"
                         >
                           <RotateCcw className="w-3 h-3" />
@@ -243,6 +254,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 </div>
               );
             })}
+            {history.length > shown && (
+              <button
+                type="button"
+                onClick={() => setShown((n) => n + 50)}
+                className="w-full py-2.5 text-xs font-medium text-blue-600 dark:text-blue-400"
+              >
+                {L("Show more")}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -333,17 +353,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [ollamaUrl, setOllamaUrl] = useState(aiConfig.ollamaUrl || "http://localhost:11434");
   const [ollamaModel, setOllamaModel] = useState(aiConfig.ollamaModel || "llama3.2");
 
-  const handleSaveAi = (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveAi = (apiKey: string) => {
     onSaveAiConfig({
       enabled: aiEnabled,
       provider: aiProvider,
-      apiKey: apiKeyInput.trim() ? apiKeyInput.trim() : "__KEEP__",
+      apiKey,
       model: aiModel.trim() || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
       ollamaUrl: ollamaUrl.trim() || "http://localhost:11434",
       ollamaModel: ollamaModel.trim() || "llama3.2",
     });
     setApiKeyInput("");
+  };
+
+  const handleSaveAi = (e: React.FormEvent) => {
+    e.preventDefault();
+    saveAi(apiKeyInput.trim() || "__KEEP__");
   };
 
   return (
@@ -364,7 +388,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {L("Workspace Preferences")}
         </div>
 
-        <div className="p-4 flex items-center justify-between gap-4">
+        <div className="p-4 flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
               {t(settings.language, "appearance")}
@@ -378,20 +402,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 key={mode}
                 type="button"
+                aria-pressed={settings.theme === mode}
                 onClick={() => onUpdateSettings({ theme: mode })}
-                className={`px-3 py-1 text-xs font-medium rounded capitalize transition-colors ${
+                className={`px-3 py-1 text-xs font-medium rounded transition-colors ${
                   settings.theme === mode
                     ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs"
                     : "text-slate-500 dark:text-slate-400"
                 }`}
               >
-                {mode}
+                {mode === "light" ? L("Light") : L("Dark")}
               </button>
             ))}
           </div>
         </div>
 
-        <div className="p-4 flex items-center justify-between gap-4">
+        <div className="p-4 flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
               {t(settings.language, "language")}
@@ -423,7 +448,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onSubmit={handleSaveAi}
         className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] divide-y divide-slate-200 dark:divide-slate-800"
       >
-        <div className="px-4 py-3 flex items-center justify-between gap-2">
+        <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
             <Sparkles className="w-4 h-4 text-blue-500" />
             {L("AI Cleanup Advisor (Optional, Off by Default)")}
@@ -496,8 +521,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 aria-label={L("NVIDIA API Key")}
                 onChange={(e) => setApiKeyInput(e.target.value)}
                 placeholder={aiConfig.apiKeySet ? "••••••••••••••••" : "nvapi-..."}
+                autoComplete="off"
+                spellCheck={false}
                 className="w-full px-2.5 py-1.5 font-mono rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100"
               />
+              {aiConfig.apiKeySet && (
+                <button
+                  type="button"
+                  onClick={() => saveAi("")}
+                  className="mt-1.5 text-xs font-medium text-rose-700 dark:text-rose-300 hover:underline"
+                >
+                  {L("Remove the saved key")}
+                </button>
+              )}
             </div>
           ) : (
             <div>
@@ -514,9 +550,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
 
-          <div className="flex items-center justify-between pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              {L("Only path, filename, size, and age metadata are ever sent when you click Ask AI.")}
+              {L("Only the path, name, size, age, category and the names of nearby items are sent when you click Ask AI. Your Windows user folder is sent as %USERPROFILE%.")}
             </span>
             <button
               type="submit"
@@ -538,7 +574,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
               {L("{snapshotCount} snapshots · {aiCacheCount} cached AI explanations", { snapshotCount: snapshotCount, aiCacheCount: aiCacheCount })}
             </div>
-            <div className="text-[11px] font-mono text-slate-400 mt-0.5 truncate max-w-md">
+            <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-md" title={dataDir}>
               {dataDir}
             </div>
             {updateStatusText && (
@@ -550,7 +586,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="truncate">{updateProgress.message}</span>
                   <span className="tabular-nums ml-2">{updateProgress.percent}%</span>
                 </div>
-                <div className="w-full h-1.5 rounded bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                <div
+                  role="progressbar"
+                  aria-label={L("Update progress")}
+                  aria-valuenow={updateProgress.percent}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="w-full h-1.5 rounded bg-slate-200 dark:bg-slate-800 overflow-hidden"
+                >
                   <div
                     className="h-full bg-emerald-500 transition-all"
                     style={{ width: `${Math.min(100, Math.max(0, updateProgress.percent))}%` }}

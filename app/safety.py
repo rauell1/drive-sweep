@@ -14,9 +14,11 @@ import uuid
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Iterable, NamedTuple
 
 from send2trash import send2trash
+
+from .proc import is_pyinstaller_env_key, run_hidden, system_exe
 
 _KNOWN_FOLDER_GUIDS: dict[str, tuple[str, str]] = {
     "downloads": ("{374DE290-123F-4565-9164-39C4925E467B}", "Downloads"),
@@ -155,26 +157,6 @@ def is_admin() -> bool:
         return False
 
 
-_PYI_ENV_EXACT = {"_MEIPASS2"}
-
-
-def sanitized_subprocess_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Return a copy of os.environ without PyInstaller onefile bootloader markers.
-
-    PyInstaller 6+ onefile executables fail with 'invalid originating onefile parent
-    process (PID not found)' if spawned by a child of an already-exited onefile app
-    that inherited _PYI_PARENT_PROCESS_LEVEL / _PYI_* environment variables.
-    """
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if not k.startswith("_PYI_") and k not in _PYI_ENV_EXACT
-    }
-    if extra:
-        env.update(extra)
-    return env
-
-
 def relaunch_as_admin() -> dict:
     """Prompt UAC elevation to restart DriveSweep with Administrator rights on Windows."""
     if os.name != "nt":
@@ -183,7 +165,7 @@ def relaunch_as_admin() -> dict:
         return {"ok": True, "already_admin": True}
     removed: dict[str, str] = {}
     for key in list(os.environ.keys()):
-        if key.startswith("_PYI_") or key in _PYI_ENV_EXACT:
+        if is_pyinstaller_env_key(key):
             removed[key] = os.environ.pop(key)
     try:
         if getattr(sys, "frozen", False):
@@ -251,6 +233,28 @@ def other_user_profile_status(norm_path: str, users: str | None = None, home_nor
     return "other"
 
 
+def _stat_is_link(st: os.stat_result) -> bool:
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    return getattr(st, "st_reparse_tag", 0) in (_IO_REPARSE_TAG_MOUNT_POINT, _IO_REPARSE_TAG_SYMLINK)
+
+
+def entry_is_link(entry: os.DirEntry) -> bool:
+    """Same test as is_link_entry for a scandir entry, using the data Windows already returned.
+
+    DirEntry.is_symlink() alone is False for junctions, so a folder walk that relies on it
+    leaves the folder it was asked to look at.
+    """
+    if entry.is_symlink():
+        return True
+    if os.name != "nt":
+        return False
+    try:
+        return _stat_is_link(entry.stat(follow_symlinks=False))
+    except OSError:
+        return False
+
+
 def is_link_entry(raw_path: str | Path) -> bool:
     """Return True if the entry itself is a symbolic link, junction, or volume mount point.
 
@@ -261,10 +265,7 @@ def is_link_entry(raw_path: str | Path) -> bool:
         st = os.lstat(to_os_path(raw_path))
     except OSError:
         return False
-    if stat.S_ISLNK(st.st_mode):
-        return True
-    tag = getattr(st, "st_reparse_tag", 0)
-    return tag in (_IO_REPARSE_TAG_MOUNT_POINT, _IO_REPARSE_TAG_SYMLINK)
+    return _stat_is_link(st)
 
 
 def find_link_in_path(raw_path: str | Path) -> str | None:
@@ -296,6 +297,24 @@ def _norm_key(raw_path: str | Path) -> str:
 
 def _is_within(child_norm: str, parent_norm: str) -> bool:
     return child_norm == parent_norm or child_norm.startswith(parent_norm.rstrip("\\/") + os.sep)
+
+
+def own_file_roots() -> list[str]:
+    """Normalized paths DriveSweep itself is running from or keeps its data in.
+
+    The portable exe unpacks its interface into the user's Temp folder (_MEIxxxxx), so
+    "clean Temp" would otherwise delete the window the user is looking at.
+    """
+    from .storage import get_app_data_dir
+
+    roots = [str(getattr(sys, "_MEIPASS", "") or "")]
+    if getattr(sys, "frozen", False):
+        roots.append(sys.executable)
+    try:
+        roots.append(str(get_app_data_dir()))
+    except OSError:
+        pass
+    return [_norm_key(root) for root in roots if root]
 
 
 def _exclusion_conflict(target: Path, exclusion_norms: list[str]) -> str:
@@ -333,16 +352,11 @@ _SECURE_DIR_ACL = ("*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F")
 
 def _lock_down_dir_for_admins(folder: Path) -> bool:
     """Make Administrators the owner and the only writers (with SYSTEM) of folder and its contents."""
-    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-    env = sanitized_subprocess_env()
+    icacls = system_exe("icacls.exe")
     try:
-        own = subprocess.run(
-            ["icacls", str(folder), "/setowner", "*S-1-5-32-544", "/T", "/C", "/Q"],
-            capture_output=True, text=True, timeout=60, creationflags=flags, env=env,
-        )
-        acl = subprocess.run(
-            ["icacls", str(folder), "/inheritance:r", "/grant:r", *_SECURE_DIR_ACL, "/T", "/C", "/Q"],
-            capture_output=True, text=True, timeout=60, creationflags=flags, env=env,
+        own = run_hidden([icacls, str(folder), "/setowner", "*S-1-5-32-544", "/T", "/C", "/Q"], timeout=60)
+        acl = run_hidden(
+            [icacls, str(folder), "/inheritance:r", "/grant:r", *_SECURE_DIR_ACL, "/T", "/C", "/Q"], timeout=60
         )
         return own.returncode == 0 and acl.returncode == 0
     except Exception:
@@ -392,6 +406,67 @@ def _windows_protected_roots() -> list[Path]:
     ]
 
 
+class _OsRoots(NamedTuple):
+    home: Path
+    safe_caches: tuple[Path, ...]
+    protected: tuple[Path, ...]
+    exact: frozenset[str]
+
+
+def _env_signature() -> tuple[str, ...]:
+    """Everything the folder lists below depend on, so they are only rebuilt when it changes."""
+    get = os.environ.get
+    return (
+        str(Path.home()),
+        get("SystemDrive", ""),
+        get("WINDIR", ""),
+        get("ProgramFiles", ""),
+        get("ProgramFiles(x86)", ""),
+        get("ProgramData", ""),
+        get("OneDrive", ""),
+        get("OneDriveConsumer", ""),
+        get("OneDriveCommercial", ""),
+    )
+
+
+@lru_cache(maxsize=8)
+def _os_roots(_signature: tuple[str, ...]) -> _OsRoots:
+    windir = Path(os.environ.get("WINDIR", "C:\\Windows"))
+    program_data = Path(
+        os.environ.get("ProgramData", os.path.join(os.environ.get("SystemDrive", "C:") + "\\", "ProgramData"))
+    )
+    delivery = Path("ServiceProfiles/NetworkService/AppData/Local/Microsoft/Windows/DeliveryOptimization/Cache")
+    wer = program_data / "Microsoft" / "Windows" / "WER"
+    home = _normalize(Path.home())
+    exact = (
+        home,
+        home / "AppData",
+        home / "AppData" / "Local",
+        home / "AppData" / "LocalLow",
+        home / "AppData" / "Roaming",
+        _normalize(program_data),
+    )
+    return _OsRoots(
+        home=home,
+        safe_caches=tuple(
+            _normalize(folder)
+            for folder in (
+                windir / "Temp",
+                windir / "SoftwareDistribution" / "Download",
+                windir / delivery,
+                windir / "Minidump",
+                windir / "LiveKernelReports",
+                windir / "Logs" / "CBS",
+                windir / "Logs" / "DISM",
+                wer / "ReportArchive",
+                wer / "ReportQueue",
+            )
+        ),
+        protected=tuple(_normalize(root) for root in _windows_protected_roots()),
+        exact=frozenset(os.path.normcase(str(folder)) for folder in exact),
+    )
+
+
 def is_os_protected_path(raw_path: str | Path, *, allow_temp_contents: bool = False) -> bool:
     """Return True if deleting this path could damage the OS or drive metadata."""
     p = _normalize(raw_path)
@@ -401,32 +476,10 @@ def is_os_protected_path(raw_path: str | Path, *, allow_temp_contents: bool = Fa
         return True
 
     if os.name == "nt":
-        windir = Path(os.environ.get("WINDIR", "C:\\Windows"))
-        program_data = Path(os.environ.get("ProgramData", os.path.join(os.environ.get("SystemDrive", "C:") + "\\", "ProgramData")))
-        safe_system_caches = (
-            _normalize(windir / "Temp"),
-            _normalize(windir / "SoftwareDistribution" / "Download"),
-            _normalize(
-                windir
-                / "ServiceProfiles"
-                / "NetworkService"
-                / "AppData"
-                / "Local"
-                / "Microsoft"
-                / "Windows"
-                / "DeliveryOptimization"
-                / "Cache"
-            ),
-            _normalize(windir / "Minidump"),
-            _normalize(windir / "LiveKernelReports"),
-            _normalize(windir / "Logs" / "CBS"),
-            _normalize(windir / "Logs" / "DISM"),
-            _normalize(program_data / "Microsoft" / "Windows" / "WER" / "ReportArchive"),
-            _normalize(program_data / "Microsoft" / "Windows" / "WER" / "ReportQueue"),
-        )
+        roots = _os_roots(_env_signature())
 
         # Allow cleaning items *inside* safe Windows cache/temp folders (or the folder when contents_only=True)
-        for cache_root in safe_system_caches:
+        for cache_root in roots.safe_caches:
             if allow_temp_contents and p == cache_root:
                 return False
             if _is_same_or_child(p, cache_root) and p != cache_root:
@@ -448,15 +501,15 @@ def is_os_protected_path(raw_path: str | Path, *, allow_temp_contents: bool = Fa
         if len(p.parts) == 2 and name_lower in {"recovery", "boot", "$winreagent"}:
             return True
 
-        for root in _windows_protected_roots():
-            if _is_same_or_child(p, _normalize(root)):
+        for root in roots.protected:
+            if _is_same_or_child(p, root):
                 return True
 
-        home = _normalize(Path.home())
-        if p in (home, home / "AppData", home / "AppData" / "Local", home / "AppData" / "Roaming"):
+        if os.path.normcase(str(p)) in roots.exact:
             return True
 
-        if os.path.normcase(str(p)) == os.path.normcase(str(_normalize(program_data))):
+        # The user's registry hives sit directly in the profile folder
+        if name_lower.startswith("ntuser.") and p.parent == roots.home:
             return True
 
         # The Users folder itself, plus other accounts, Public and Default profiles
@@ -526,20 +579,7 @@ class ScanGuard:
             self.protected_prefixes = tuple(r.rstrip("/") + "/" for r in roots)
             self.home_exact_set = frozenset({str(home), *roots})
 
-        personal_names = (
-            "Downloads", "OneDrive", "CrossDevice", "Documents",
-            "Desktop", "Pictures", "Music", "Videos",
-        )
-        pref_set: list[str] = [
-            os.path.normcase(str(home / name)).rstrip("\\/") + os.sep
-            for name in personal_names
-        ]
-        if self.is_nt:
-            for _lbl, p_root in get_all_personal_roots():
-                pref = os.path.normcase(os.path.abspath(str(p_root))).rstrip("\\/") + os.sep
-                if pref not in pref_set:
-                    pref_set.append(pref)
-        self.personal_prefixes = tuple(pref_set)
+        self.personal_prefixes = _personal_prefixes.__wrapped__((), 0)
 
     def check_dir(
         self,
@@ -552,7 +592,7 @@ class ScanGuard:
         norm = os.path.normcase(raw_path)
 
         # Personal folder check (monotonic downward)
-        if parent_personal or name_lower in {"downloads", "onedrive", "crossdevice"}:
+        if parent_personal or name_lower in _PERSONAL_PART_NAMES:
             is_personal = True
         else:
             norm_slash = norm + os.sep
@@ -599,20 +639,30 @@ class ScanGuard:
         return False, is_personal
 
 
+_PERSONAL_PART_NAMES = frozenset({"downloads", "onedrive", "crossdevice"})
+_PERSONAL_HOME_NAMES = (
+    "Downloads", "OneDrive", "CrossDevice", "Documents", "Desktop", "Pictures", "Music", "Videos",
+)
+
+
+@lru_cache(maxsize=8)
+def _personal_prefixes(_signature: tuple[str, ...], _half_minute: int) -> tuple[str, ...]:
+    """Personal folder prefixes. Asking Windows for them costs about 15 disk checks, so they
+    are kept for half a minute instead of being looked up again for every scanned item."""
+    home = _normalize(Path.home())
+    roots = [home / name for name in _PERSONAL_HOME_NAMES]
+    if os.name == "nt":
+        roots += [_normalize(root) for _label, root in get_all_personal_roots()]
+    return tuple({os.path.normcase(str(root)).rstrip("\\/") + os.sep for root in roots})
+
+
 def is_personal_guarded_path(raw_path: str | Path) -> bool:
     """Return True if path is inside user's personal folders excluded from Smart Scan."""
     p = _normalize(raw_path)
-    home = _normalize(Path.home())
-    personal_names = ("Downloads", "OneDrive", "CrossDevice", "Documents", "Desktop", "Pictures", "Music", "Videos")
-    for name in personal_names:
-        if _is_same_or_child(p, home / name):
-            return True
-    if os.name == "nt":
-        for _lbl, root in get_all_personal_roots():
-            if _is_same_or_child(p, _normalize(root)):
-                return True
-    lowered_parts = {part.lower() for part in p.parts}
-    return bool(lowered_parts & {"downloads", "onedrive", "crossdevice"})
+    norm = os.path.normcase(str(p))
+    if (norm.rstrip("\\/") + os.sep).startswith(_personal_prefixes(_env_signature(), int(time.monotonic() // 30))):
+        return True
+    return any(part.lower() in _PERSONAL_PART_NAMES for part in p.parts)
 
 
 CAUTION_DIR_NAMES = {".git", ".ssh", ".gnupg", ".aws", ".kube"}
@@ -633,6 +683,44 @@ CAUTION_EXTENSIONS = {
     ".pem",
     ".key",
 }
+
+
+# "Safe" needs a reason: a file DriveSweep merely knows nothing about is never called safe.
+_DISPOSABLE_DIR_NAMES = frozenset({
+    "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".next", ".nuxt",
+    ".svelte-kit", ".angular", ".turbo", ".parcel-cache", ".tox", ".nox", ".dart_tool", "zig-cache",
+    "cache", "caches", ".cache", "_cacache", "gpucache", "code cache", "cachestorage", "cacheddata",
+    "dawncache", "shadercache", "grshadercache", "dxcache", "glcache", "nv_cache", "d3dscache",
+    "npm-cache", "crashdumps", "minidump", "reportarchive", "reportqueue", "temp", "tmp",
+})
+DISPOSABLE_EXTENSIONS = frozenset({".tmp", ".temp", ".dmp", ".log", ".etl", ".crdownload", ".partial"})
+_DISPOSABLE_PATH_PARTS = (
+    "\\huggingface\\hub", "\\pip\\cache", "\\uv\\cache", "\\uv\\archive", "\\pnpm\\store",
+    "\\.cargo\\registry", "\\.nuget\\packages", "\\steamapps\\downloading", "\\steamapps\\temp",
+    "\\softwaredistribution\\download",
+)
+# Someone's own work can end up in a folder that happens to be called Temp or Cache.
+_OWN_WORK_EXTENSIONS = frozenset({
+    ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".pdf", ".txt", ".md",
+    ".rtf", ".csv", ".jpg", ".jpeg", ".png", ".heic", ".raw", ".psd", ".mp4", ".mov", ".mkv", ".avi",
+    ".mp3", ".wav", ".flac", ".zip", ".7z", ".rar", ".bak",
+})
+
+
+def _is_disposable(p: Path, *, is_dir: bool) -> bool:
+    """True for caches, temporary files and folders a tool rebuilds by itself."""
+    parts = [part.lower() for part in p.parts]
+    if "node_modules" in parts:
+        return True
+    ext = "" if is_dir else p.suffix.lower()
+    if ext in DISPOSABLE_EXTENSIONS:
+        return True
+    if ext in _OWN_WORK_EXTENSIONS:
+        return False
+    if any(part in _DISPOSABLE_DIR_NAMES for part in parts):
+        return True
+    full = str(p).lower().replace("/", "\\")
+    return any(token in full for token in _DISPOSABLE_PATH_PARTS)
 
 
 def explain_path_human(
@@ -756,8 +844,12 @@ def classify_path_risk(
     is_dir: bool = False,
     age_days: int | None = None,
     is_dev_bloat: bool = False,
+    known_disposable: bool = False,
 ) -> dict:
-    """Classify criticality of a file/folder: 'critical', 'caution', or 'safe'."""
+    """Classify criticality of a file/folder: 'critical', 'caution', or 'safe'.
+
+    known_disposable is for callers that already recognised the item as a cache or temporary file.
+    """
     p = _normalize(raw_path)
     if is_os_protected_path(p):
         return {
@@ -782,6 +874,9 @@ def classify_path_risk(
     elif is_dev_bloat and age_days is not None and age_days < 30:
         base_level = "caution"
         base_reason = f"Active project dependency folder (modified {age_days} day(s) ago)."
+    elif not (is_dev_bloat or known_disposable or _is_disposable(p, is_dir=is_dir)):
+        base_level = "caution"
+        base_reason = "Not recognised as a cache or temporary item. Check what it is before you delete it."
 
     return {
         "risk_level": base_level,
@@ -813,34 +908,52 @@ def deduplicate_targets(targets: Iterable[dict]) -> list[dict]:
     # Sort shallowest paths first so parents precede children
     normalized.sort(key=lambda pair: (pair[0].count(os.sep), len(pair[0])))
 
-    kept: list[tuple[str, dict]] = []
+    kept: dict[str, dict] = {}
     for norm_key, payload in normalized:
-        covered = False
-        for parent_key, _parent_payload in kept:
-            if norm_key == parent_key:
+        current, covered = norm_key, False
+        while True:
+            if current in kept:
                 covered = True
                 break
-            if norm_key.startswith(parent_key.rstrip("\\/") + os.sep):
-                covered = True
+            parent = os.path.dirname(current)
+            if parent == current:
                 break
+            current = parent
         if not covered:
-            kept.append((norm_key, payload))
+            kept[norm_key] = payload
 
-    return [payload for _, payload in kept]
-
-
-def _handle_remove_readonly(func, path: str, _exc_info) -> None:
-    os_path = to_os_path(path)
-    os.chmod(os_path, stat.S_IWRITE)
-    func(os_path)
+    return list(kept.values())
 
 
 def _rmtree(os_target: str) -> None:
-    # shutil.rmtree never follows nested junctions or symlinks; it removes the link itself.
+    """Delete a folder tree, carrying on past locked files and reporting the first one after.
+
+    shutil.rmtree never follows nested junctions or symlinks; it removes the link itself.
+    """
+    first_error: list[BaseException] = []
+
+    def _on_error(func, path: str, exc: BaseException) -> None:
+        if isinstance(exc, FileNotFoundError):
+            return
+        try:
+            os_path = to_os_path(path)
+            os.chmod(os_path, stat.S_IWRITE | stat.S_IREAD | (stat.S_IEXEC if os.path.isdir(os_path) else 0))
+            if func in (os.unlink, os.remove, os.rmdir):
+                func(os_path)
+                return
+        except FileNotFoundError:
+            return
+        except OSError as retry_exc:
+            exc = retry_exc
+        if not first_error:
+            first_error.append(exc)
+
     if sys.version_info >= (3, 12):
-        shutil.rmtree(os_target, onexc=_handle_remove_readonly)
+        shutil.rmtree(os_target, onexc=_on_error)
     else:
-        shutil.rmtree(os_target, onerror=_handle_remove_readonly)
+        shutil.rmtree(os_target, onerror=lambda func, path, info: _on_error(func, path, info[1]))
+    if first_error and os.path.lexists(os_target):
+        raise first_error[0]
 
 
 def _permanent_delete_entry(target: Path) -> None:
@@ -892,9 +1005,7 @@ def _friendly_delete_error(exc: Exception) -> str:
 def get_entry_size(raw_path: str | Path) -> int:
     """Compute byte size of a file or directory safely (supports long Windows paths)."""
     os_p = to_os_path(raw_path)
-    if not os.path.lexists(os_p):
-        return 0
-    if os.path.islink(os_p):
+    if not os.path.lexists(os_p) or is_link_entry(os_p):
         return 0
     if os.path.isfile(os_p):
         try:
@@ -910,7 +1021,7 @@ def get_entry_size(raw_path: str | Path) -> int:
             with os.scandir(current) as it:
                 for entry in it:
                     try:
-                        if entry.is_symlink():
+                        if entry_is_link(entry):
                             continue
                         if entry.is_file(follow_symlinks=False):
                             total += entry.stat(follow_symlinks=False).st_size
@@ -950,6 +1061,7 @@ def delete_targets(
         raise ValueError(f"Invalid delete mode: {mode}")
 
     exclusion_norms = [_norm_key(ex) for ex in (exclusions or []) if str(ex or "").strip()]
+    own_norms = own_file_roots()
     deduped = deduplicate_targets(targets)
     total_items = len(deduped)
     delete_fn = _recycle_entry if mode == "recycle" else _permanent_delete_entry
@@ -975,6 +1087,11 @@ def delete_targets(
                 "path": str(target),
                 "error": "Blocked: protected operating system or root path.",
             })
+            continue
+
+        own_conflict = _exclusion_conflict(target, own_norms)
+        if own_conflict == "excluded" or (own_conflict and not contents_only):
+            failed.append({"path": str(target), "error": "Skipped: DriveSweep is running from this location."})
             continue
 
         conflict = _exclusion_conflict(target, exclusion_norms)
@@ -1054,6 +1171,8 @@ def delete_targets(
                         except FileNotFoundError:
                             chunk_reclaimed += ch_size
                         except Exception as exc:
+                            # Part of a folder can be gone even when one file in it is locked.
+                            chunk_reclaimed += max(0, ch_size - get_entry_size(ch))
                             child_errors.append(f"{ch.name}: {_friendly_delete_error(exc)}")
                     return chunk_reclaimed
 
@@ -1090,6 +1209,8 @@ def delete_targets(
                         )
                     if is_os_protected_path(child, allow_temp_contents=False):
                         child_errors.append(f"Protected child skipped: {child.name}")
+                        continue
+                    if _exclusion_conflict(child, own_norms):
                         continue
                     if _exclusion_conflict(child, exclusion_norms):
                         child_errors.append(f"Always Keep item skipped: {child.name}")
@@ -1131,15 +1252,22 @@ def delete_targets(
                     break
             else:
                 before_size = get_entry_size(target)
-                delete_fn(target)
-                after_size = get_entry_size(target) if os.path.lexists(os_target) else 0
-                reclaimed = max(0, before_size - after_size)
+                partial_error = ""
+                try:
+                    delete_fn(target)
+                except Exception as exc:
+                    partial_error = _friendly_delete_error(exc)
+                still_there = os.path.lexists(os_target)
+                reclaimed = max(0, before_size - (get_entry_size(target) if still_there else 0))
                 freed_bytes += reclaimed
-                deleted.append({
-                    "path": str(target),
-                    "freed_bytes": reclaimed,
-                    "partial": False,
-                })
+                if partial_error or still_there:
+                    failed.append({"path": str(target), "error": partial_error or "Locked or inaccessible"})
+                if reclaimed > 0 or not (partial_error or still_there):
+                    deleted.append({
+                        "path": str(target),
+                        "freed_bytes": reclaimed,
+                        "partial": still_there,
+                    })
         except Exception as exc:
             failed.append({
                 "path": str(target),
@@ -1165,13 +1293,8 @@ def run_docker_builder_prune() -> dict:
     if not docker_exe:
         return {"ok": False, "message": "Docker CLI not found on PATH."}
     try:
-        proc = subprocess.run(
-            [docker_exe, "builder", "prune", "-f"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
+        # A large build cache takes minutes to delete.
+        proc = run_hidden([docker_exe, "builder", "prune", "-f"], timeout=900)
         output = (proc.stdout or proc.stderr or "").strip()
         return {
             "ok": proc.returncode == 0,

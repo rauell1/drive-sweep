@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import time
@@ -13,7 +14,9 @@ from pathlib import Path
 
 import psutil
 
+from app.bloat_scanner import classify_large_item_bloat
 from app.safety import (
+    is_link_entry,
     classify_path_risk,
     format_bytes,
     get_all_personal_roots,
@@ -21,7 +24,7 @@ from app.safety import (
     is_personal_guarded_path,
     to_os_path,
 )
-from app.storage import get_custom_presets, get_exclusions, is_path_excluded
+from app.storage import get_custom_presets, get_exclusions, is_path_excluded, stable_id
 
 
 @dataclass
@@ -71,19 +74,29 @@ def _get_running_process_names() -> set[str]:
 
 
 def _is_process_running(running_names: set[str], prefix: str | None) -> str | None:
+    """Return prefix when that program, or a helper of it ("slack helper"), is running.
+
+    A letter straight after the name means another program: msedgewebview2.exe runs on almost
+    every PC and does not mean that Edge (msedge.exe) is open.
+    """
     if not prefix:
         return None
     low = prefix.lower()
     for name in running_names:
-        if name.startswith(low):
+        if name.startswith(low) and not name[len(low) : len(low) + 1].isalpha():
             return prefix
     return None
+
+
+def _version_key(name: str) -> tuple[int, ...]:
+    """Sort key that puts app-3.4.10 after app-3.4.9."""
+    return tuple(int(part) for part in re.findall(r"\d+", name))
 
 
 def _measure_path(raw_path: str) -> tuple[int, int]:
     """Fast iterative measurement of (total_bytes, file_count) with long-path support."""
     os_p = to_os_path(raw_path)
-    if not os.path.lexists(os_p) or os.path.islink(os_p):
+    if not os.path.lexists(os_p) or is_link_entry(os_p):
         return 0, 0
     if os.path.isfile(os_p):
         try:
@@ -156,6 +169,14 @@ def _safe_add(
             process_hint=process_hint,
         )
     )
+
+
+def _subfolders(folder: Path) -> list[Path]:
+    """Folders directly inside folder, or an empty list when it cannot be read."""
+    try:
+        return [entry for entry in folder.iterdir() if entry.is_dir()]
+    except OSError:
+        return []
 
 
 def _discover_dynamic_app_caches(
@@ -456,7 +477,7 @@ def _discover_windows_candidates() -> list[SmartPresetCandidate]:
                         ("DawnWebGPUCache", "WebGPU Shader Cache"),
                         ("DawnGraphiteCache", "Graphics Pipeline Cache"),
                         (os.path.join("Service Worker", "CacheStorage"), "Offline Site Cache"),
-                        ("File System", "Site File System Cache"),
+                        # Not "File System": websites keep saved files there, not a cache.
                         ("Shared Dictionary", "Compression Cache"),
                     ):
                         add(
@@ -488,13 +509,14 @@ def _discover_windows_candidates() -> list[SmartPresetCandidate]:
         "google-updater",
         "Web Browsers",
         "Google Update Leftover Files",
-        local_app / "Google" / "GoogleUpdater",
+        # Only the downloads. The folder above holds the updater itself.
+        local_app / "Google" / "GoogleUpdater" / "crx_cache",
         note="Old Chrome and Google updater downloads.",
     )
 
     ff_profiles = local_app / "Mozilla" / "Firefox" / "Profiles"
     if ff_profiles.exists():
-        for prof in ff_profiles.iterdir():
+        for prof in _subfolders(ff_profiles):
             if prof.is_dir():
                 add(
                     f"firefox-{prof.name}-cache",
@@ -587,7 +609,8 @@ def _discover_windows_candidates() -> list[SmartPresetCandidate]:
         "Desktop Apps",
         "Microsoft Office Document Cache",
         local_app / "Microsoft" / "Office" / "16.0" / "OfficeFileCache",
-        note="Local temporary upload/download cache for Word, Excel, and PowerPoint.",
+        note="Can hold changes that Word, Excel, or PowerPoint has not uploaded yet. Clean only when everything is synced.",
+        default_checked=False,
     )
     add(
         "outlook-cache",
@@ -683,9 +706,7 @@ def _discover_windows_candidates() -> list[SmartPresetCandidate]:
     # 4. AI Coding Tools (if installed on this PC)
     claude_data = local_app / "Claude-Data"
     if claude_data.exists():
-        for profile in claude_data.iterdir():
-            if not profile.is_dir():
-                continue
+        for profile in _subfolders(claude_data):
             tag = profile.name
             add(
                 f"claude-vm-{tag}",
@@ -791,7 +812,7 @@ def _discover_windows_candidates() -> list[SmartPresetCandidate]:
             for sub in vscode_web.rglob("CacheStorage"):
                 if sub.is_dir():
                     add(
-                        f"vscode-webstorage-{abs(hash(str(sub))) & 0xFFFF:04x}",
+                        stable_id("vscode-webstorage-", str(sub)),
                         "Dev Editors & Packages",
                         f"VS Code WebStorage ({sub.parent.name})",
                         sub,
@@ -818,7 +839,7 @@ def _discover_windows_candidates() -> list[SmartPresetCandidate]:
                 for sub in cursor_web.rglob("CacheStorage"):
                     if sub.is_dir():
                         add(
-                            f"cursor-webstorage-{abs(hash(str(sub))) & 0xFFFF:04x}",
+                            stable_id("cursor-webstorage-", str(sub)),
                             "Dev Editors & Packages",
                             f"Cursor WebStorage ({sub.parent.name})",
                             sub,
@@ -831,7 +852,11 @@ def _discover_windows_candidates() -> list[SmartPresetCandidate]:
     gh_desktop = local_app / "GitHubDesktop"
     add("gh-packages", "Dev Editors & Packages", "GitHub Desktop Old Updates", gh_desktop / "packages", note="Old downloaded app update files.")
     if gh_desktop.exists():
-        app_dirs = sorted([d for d in gh_desktop.iterdir() if d.is_dir() and d.name.startswith("app-")], key=lambda p: p.name, reverse=True)
+        app_dirs = sorted(
+            (d for d in _subfolders(gh_desktop) if d.name.startswith("app-")),
+            key=lambda d: _version_key(d.name),
+            reverse=True,
+        )
         for old_app in app_dirs[1:]:
             add(
                 f"gh-old-{old_app.name}",
@@ -912,7 +937,7 @@ def _discover_unix_candidates() -> list[SmartPresetCandidate]:
     for app_dir, label, proc in (("Code", "VS Code", "code"), ("Cursor", "Cursor", "cursor")):
         base = config_root / app_dir
         add(f"{app_dir.lower()}-cache", "Dev Editors & Packages", f"{label} Temporary Cache", base / "Cache", note=f"Temporary {label} cache.", process_hint=proc)
-        add(f"{app_dir.lower()}-cached-data", "Dev Editors & Packages", f"{label} Speed Cache", base / "CachedData", note=f"Rebuilt automatically on launch.", process_hint=proc)
+        add(f"{app_dir.lower()}-cached-data", "Dev Editors & Packages", f"{label} Speed Cache", base / "CachedData", note="Rebuilt automatically on launch.", process_hint=proc)
         add(f"{app_dir.lower()}-vsix", "Dev Editors & Packages", f"{label} Old Extension Installers", base / "CachedExtensionVSIXs", note="Old downloaded extension installers.")
 
     if is_mac:
@@ -950,7 +975,7 @@ def scan_smart_presets(
         seen_norm.add(norm_key)
         candidates.append(
             SmartPresetCandidate(
-                id=str(custom.get("id", f"custom_{abs(hash(norm_key)) & 0xFFFFFFFF:08x}")),
+                id=str(custom.get("id", stable_id("custom_", norm_key))),
                 group="Custom Folders",
                 label=str(custom.get("name") or target.name or str(target)),
                 path=str(target),
@@ -1111,7 +1136,7 @@ def _scan_space_tree(
                                 mtime_str = datetime.fromtimestamp(fmtime).strftime("%Y-%m-%d") if fmtime > 0 else ""
                                 risk = classify_path_risk(epath, is_dir=False, age_days=age_days)
                                 large_files.append({
-                                    "id": f"lgf-{abs(hash(enorm)) & 0xFFFFFFFF:08x}",
+                                    "id": stable_id("lgf-", enorm),
                                     "kind": "file",
                                     "space": space_label,
                                     "name": entry.name,
@@ -1163,7 +1188,7 @@ def _scan_space_tree(
         mtime_str = datetime.fromtimestamp(mt).strftime("%Y-%m-%d") if mt > 0 else ""
         risk = classify_path_risk(orig, is_dir=True, age_days=age_days)
         large_folders.append({
-            "id": f"lgd-{abs(hash(dnorm)) & 0xFFFFFFFF:08x}",
+            "id": stable_id("lgd-", dnorm),
             "kind": "folder",
             "space": space_label,
             "name": Path(orig).name or orig,
@@ -1302,7 +1327,6 @@ def scan_large_spaces(
                 seen_file_paths.add(pnorm)
                 item["excluded"] = is_path_excluded(item["path"], ex_list)
                 item["default_checked"] = False
-                from app.bloat_scanner import classify_large_item_bloat
                 item.update(classify_large_item_bloat(item["path"], is_dir=False))
                 all_files.append(item)
             for item in dlist:
@@ -1312,7 +1336,6 @@ def scan_large_spaces(
                 seen_folder_paths.add(pnorm)
                 item["excluded"] = is_path_excluded(item["path"], ex_list)
                 item["default_checked"] = False
-                from app.bloat_scanner import classify_large_item_bloat
                 item.update(classify_large_item_bloat(item["path"], is_dir=True))
                 all_folders.append(item)
 

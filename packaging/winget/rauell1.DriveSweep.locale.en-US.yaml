@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
 
 PackageIdentifier: rauell1.DriveSweep
-PackageVersion: 0.9.3
+PackageVersion: 0.10.0
 PackageLocale: en-US
 Publisher: Roy Otieno
 PublisherUrl: https://github.com/rauell1
@@ -19,7 +19,7 @@ Description: |-
   DriveSweep helps you reclaim disk space on Windows by finding temporary files, Windows Update leftovers, browser caches and app caches, then letting you review everything before it is moved to the Recycle Bin.
   It includes a fast NTFS drive scanner with an interactive folder breakdown, a duplicate file finder, a large files view, and tools for the Recycle Bin, WinSxS, hibernation and WSL or Docker virtual disks.
   Personal folders are never selected automatically, Windows system folders and other accounts are blocked, and an Always Keep list protects anything you choose.
-  DriveSweep runs as a standard user and asks for Administrator rights only for system level tasks. All data stays on your PC; update checks are optional and off by default.
+  DriveSweep runs as a standard user and asks for Administrator rights only for system level tasks. Scans and settings stay on your PC; update checks and the AI advisor are optional and off by default.
 Moniker: drivesweep
 Tags:
 - cache-cleaner
@@ -32,7 +32,7 @@ Tags:
 - storage-analyzer
 - temp-files
 - windows-utility
-ReleaseNotesUrl: https://github.com/rauell1/drive-sweep/releases/tag/v0.9.3
+ReleaseNotesUrl: https://github.com/rauell1/drive-sweep/releases/tag/v0.10.0
 Documentations:
 - DocumentLabel: README
   DocumentUrl: https://github.com/rauell1/drive-sweep#readme

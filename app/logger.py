@@ -10,7 +10,7 @@ import threading
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from .safety import sanitized_subprocess_env
+from .proc import sanitized_subprocess_env, system_exe
 from .storage import get_app_data_dir
 
 _LOGGER_NAME = "drivesweep"
@@ -117,7 +117,7 @@ def open_log_file() -> dict:
             if target.is_file():
                 os.startfile(str(target))  # type: ignore[attr-defined]
             else:
-                subprocess.Popen(["explorer", str(target)], env=sanitized_subprocess_env())
+                subprocess.Popen([system_exe("explorer.exe"), str(target)], env=sanitized_subprocess_env())
         elif sys.platform == "darwin":
             subprocess.Popen(["open", str(target)], env=sanitized_subprocess_env())
         else:

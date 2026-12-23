@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 
 from app.presets import scan_smart_presets
 from app.safety import delete_targets, format_bytes
-from app.storage import append_history, get_exclusions, load_settings, save_settings
+from app.storage import append_history, get_exclusions, load_settings, update_settings
 
 SCHEDULED_ACTION = "Cleanup (Scheduled)"
 
@@ -26,9 +26,7 @@ def is_enabled() -> bool:
 
 
 def set_enabled(enabled: bool) -> dict:
-    settings = load_settings()
-    settings["auto_clean_safe"] = bool(enabled)
-    return save_settings(settings)
+    return update_settings(auto_clean_safe=bool(enabled))
 
 
 def pick_targets(scan: dict) -> list[dict]:

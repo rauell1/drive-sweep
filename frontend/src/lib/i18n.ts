@@ -383,9 +383,10 @@ declare global {
 /** Translate an English sentence into the chosen language; {name} placeholders come from vars. */
 export function L(text: string, vars?: Record<string, string | number | null | undefined>): string {
   const i18n = typeof window !== "undefined" ? window.DriveSweepI18n : undefined;
-  let out = i18n ? i18n.phrase(text) : text;
-  if (vars) for (const [k, v] of Object.entries(vars)) out = out.split(`{${k}}`).join(String(v ?? ""));
-  return out;
+  const out = i18n ? i18n.phrase(text) : text;
+  if (!vars) return out;
+  // One pass, so a file name that itself contains {size} is shown as it is.
+  return out.replace(/\{(\w+)\}/g, (whole, key: string) => (key in vars ? String(vars[key] ?? "") : whole));
 }
 
 /** A keyed string from the classic table in public/i18n.js (used for the first-run notice). */

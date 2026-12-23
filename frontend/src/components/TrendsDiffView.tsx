@@ -61,6 +61,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<"all" | DiffStatus>("all");
   const [search, setSearch] = useState("");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [shown, setShown] = useState(80);
   const [customSnapLabel, setCustomSnapLabel] = useState("");
 
   useEffect(() => {
@@ -136,7 +137,17 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
     return `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${baseLine} L ${points[0].x.toFixed(1)} ${baseLine} Z`;
   }, [linePath, points, innerH]);
 
-  const activePoint = hoveredIdx !== null ? points[hoveredIdx] : points[points.length - 1] || null;
+  const statusLabel: Record<DiffStatus, string> = {
+    growing: L("Growing"),
+    new: L("New"),
+    reclaimed: L("Reclaimed"),
+    removed: L("Removed"),
+  };
+
+  // With many snapshots only some dates fit under the chart.
+  const labelStep = Math.max(1, Math.ceil(points.length / 9));
+
+  const activePoint = (hoveredIdx !== null && points[hoveredIdx]) ? points[hoveredIdx] : points[points.length - 1] || null;
 
   return (
     <div className="space-y-5">
@@ -156,13 +167,15 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
             onSaveSnapshot(customSnapLabel.trim() || undefined);
             setCustomSnapLabel("");
           }}
-          className="flex items-center gap-2"
+          className="flex flex-wrap items-center gap-2"
         >
           <input
             type="text"
             value={customSnapLabel}
             onChange={(e) => setCustomSnapLabel(e.target.value)}
             placeholder={L("Optional label (e.g. Pre-Release)")}
+            aria-label={L("Snapshot label")}
+            maxLength={80}
             className="px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 w-52 focus:outline-none focus:border-blue-500"
           />
           <button
@@ -275,6 +288,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                       strokeWidth={1.8}
                     />
                     <text
+                      visibility={(points.length - 1 - p.index) % labelStep === 0 ? undefined : "hidden"}
                       x={p.x}
                       y={chartHeight - 10}
                       textAnchor="middle"
@@ -299,7 +313,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
               <select
                 value={baselineId}
                 onChange={(e) => setBaselineId(e.target.value)}
-                className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                className="max-w-[220px] px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
               >
                 {ordered.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -309,14 +323,14 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
               </select>
             </label>
 
-            <span className="text-slate-400 font-mono">→</span>
+            <span className="text-slate-500 dark:text-slate-400 font-mono">→</span>
 
             <label className="inline-flex items-center gap-2">
               <span className="font-medium text-blue-700 dark:text-blue-400">{L("Compare")}</span>
               <select
                 value={targetId}
                 onChange={(e) => setTargetId(e.target.value)}
-                className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                className="max-w-[220px] px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
               >
                 {ordered.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -381,9 +395,9 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                 <div
                   className={`mt-1 text-lg font-semibold font-mono tabular-nums inline-flex items-center gap-1.5 ${
                     diff.netDeltaBytes > 0
-                      ? "text-amber-600 dark:text-amber-400"
+                      ? "text-amber-700 dark:text-amber-400"
                       : diff.netDeltaBytes < 0
-                        ? "text-emerald-600 dark:text-emerald-400"
+                        ? "text-emerald-700 dark:text-emerald-400"
                         : "text-slate-700 dark:text-slate-300"
                   }`}
                 >
@@ -399,7 +413,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                 <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   {L("New & Growing Bloat")}
                 </div>
-                <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-amber-600 dark:text-amber-400">
+                <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-amber-700 dark:text-amber-400">
                   +{formatBytes(diff.totalGrowthBytes)}
                 </div>
               </div>
@@ -407,7 +421,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                 <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   {L("Reclaimed / Reduced")}
                 </div>
-                <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                   -{formatBytes(diff.totalReclaimedBytes)}
                 </div>
               </div>
@@ -428,9 +442,9 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                     <span
                       className={`font-mono tabular-nums font-medium ${
                         cd.deltaBytes > 0
-                          ? "text-amber-600 dark:text-amber-400"
+                          ? "text-amber-700 dark:text-amber-400"
                           : cd.deltaBytes < 0
-                            ? "text-emerald-600 dark:text-emerald-400"
+                            ? "text-emerald-700 dark:text-emerald-400"
                             : "text-slate-500"
                       }`}
                     >
@@ -450,22 +464,24 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder={L("Filter changed paths...")}
+                  aria-label={L("Filter changed paths...")}
                   className="w-full bg-transparent text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
                 />
               </div>
               <div className="inline-flex rounded border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-900/60">
                 {(
                   [
-                    ["all", "All"],
-                    ["growing", "Growing"],
-                    ["new", "New"],
-                    ["reclaimed", "Reclaimed"],
-                    ["removed", "Removed"],
+                    ["all", L("All")],
+                    ["growing", L("Growing")],
+                    ["new", L("New")],
+                    ["reclaimed", L("Reclaimed")],
+                    ["removed", L("Removed")],
                   ] as const
                 ).map(([k, label]) => (
                   <button
                     key={k}
                     type="button"
+                    aria-pressed={statusFilter === k}
                     onClick={() => setStatusFilter(k)}
                     className={`px-2 py-1 text-xs font-medium rounded transition-colors ${
                       statusFilter === k
@@ -493,7 +509,7 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-[13px]">
-                  {filteredDiffEntries.slice(0, 80).map((entry) => (
+                  {filteredDiffEntries.slice(0, shown).map((entry) => (
                     <tr
                       key={entry.path}
                       className="h-10 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
@@ -515,15 +531,15 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                           </div>
                         </div>
                       </td>
-                      <td className="py-1.5 px-2 text-xs whitespace-nowrap capitalize">
+                      <td className="py-1.5 px-2 text-xs whitespace-nowrap">
                         <span
                           className={
                             entry.status === "growing" || entry.status === "new"
-                              ? "text-amber-600 dark:text-amber-400 font-medium"
-                              : "text-emerald-600 dark:text-emerald-400 font-medium"
+                              ? "text-amber-700 dark:text-amber-400 font-medium"
+                              : "text-emerald-700 dark:text-emerald-400 font-medium"
                           }
                         >
-                          {entry.status}
+                          {statusLabel[entry.status]}
                         </span>
                       </td>
                       <td className="py-1.5 px-2 text-right font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400 hidden sm:table-cell whitespace-nowrap">
@@ -535,8 +551,8 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                       <td
                         className={`py-1.5 px-2 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
                           entry.deltaBytes > 0
-                            ? "text-amber-600 dark:text-amber-400"
-                            : "text-emerald-600 dark:text-emerald-400"
+                            ? "text-amber-700 dark:text-amber-400"
+                            : "text-emerald-700 dark:text-emerald-400"
                         }`}
                       >
                         {formatSignedBytes(entry.deltaBytes)}
@@ -556,7 +572,8 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                             })
                           }
                           className="p-1.5 rounded text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40"
-                          title={L("Ask AI why this grew")}
+                          title={L("Ask AI why this changed")}
+                          aria-label={L("Ask AI why this changed")}
                         >
                           <Sparkles className="w-3.5 h-3.5" />
                         </button>
@@ -565,6 +582,22 @@ export const TrendsDiffView: React.FC<TrendsDiffViewProps> = ({
                   ))}
                 </tbody>
               </table>
+              {filteredDiffEntries.length === 0 && (
+                <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  {diff.entries.length === 0
+                    ? L("Nothing large changed between these two snapshots.")
+                    : L("No entries match your active filters.")}
+                </div>
+              )}
+              {filteredDiffEntries.length > shown && (
+                <button
+                  type="button"
+                  onClick={() => setShown((n) => n + 80)}
+                  className="w-full py-2.5 text-xs font-medium text-blue-600 dark:text-blue-400 border-t border-slate-200 dark:border-slate-800"
+                >
+                  {L("Show more")}
+                </button>
+              )}
             </div>
           </div>
         )}

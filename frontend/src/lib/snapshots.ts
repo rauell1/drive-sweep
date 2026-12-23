@@ -1,13 +1,12 @@
 import type {
   SnapshotDiffEntry,
   SnapshotDiffResult,
-  SnapshotNodeSummary,
   StorageCategory,
-  StorageNode,
   StorageSnapshot,
 } from "../types";
 
-const MAX_NODES_PER_SNAPSHOT = 280;
+// The same limit as MAX_TOP_NODES in app/snapshots.py.
+const MAX_TOP_NODES = 160;
 
 export function emptyCategoryTotals(): Record<StorageCategory, number> {
   return {
@@ -18,67 +17,6 @@ export function emptyCategoryTotals(): Record<StorageCategory, number> {
     system: 0,
     documents: 0,
     other: 0,
-  };
-}
-
-/**
- * Builds a compact, pruned StorageSnapshot suitable for localStorage persistence
- * and fast scan-to-scan diffing.
- */
-export function createSnapshotFromTree(
-  tree: StorageNode,
-  sourceId: string,
-  sourceLabel: string,
-  label?: string
-): StorageSnapshot {
-  const categoryTotals = emptyCategoryTotals();
-  const candidates: Array<{ path: string; summary: SnapshotNodeSummary }> = [];
-
-  function walk(node: StorageNode) {
-    if (node.kind === "file") {
-      categoryTotals[node.category] += node.size;
-    }
-    if (node.path !== tree.path && node.size > 0) {
-      candidates.push({
-        path: node.path,
-        summary: {
-          name: node.name,
-          kind: node.kind,
-          size: node.size,
-          category: node.category,
-          safety: node.safety,
-        },
-      });
-    }
-    if (node.children) {
-      for (const child of node.children) walk(child);
-    }
-  }
-
-  walk(tree);
-  candidates.sort((a, b) => b.summary.size - a.summary.size);
-
-  const topNodes: Record<string, SnapshotNodeSummary> = {};
-  for (const item of candidates.slice(0, MAX_NODES_PER_SNAPSHOT)) {
-    topNodes[item.path] = item.summary;
-  }
-
-  const now = new Date();
-  const defaultLabel = `Scan ${now.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  })} · ${now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
-
-  return {
-    id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    sourceId,
-    sourceLabel,
-    label: label || defaultLabel,
-    capturedAt: now.toISOString(),
-    totalBytes: tree.size,
-    fileCount: tree.itemCount,
-    categoryTotals,
-    topNodes,
   };
 }
 
@@ -94,13 +32,24 @@ export function computeSnapshotDiff(
     ...Object.keys(target.topNodes || {}),
   ]);
 
+  // A snapshot keeps only its largest items. An item missing from one, and smaller than everything
+  // that one kept, may simply not have made the list, so it is not called new or removed.
+  const cutoff = (snap: StorageSnapshot) => {
+    const sizes = Object.values(snap.topNodes || {}).map((n) => n.size);
+    return sizes.length >= MAX_TOP_NODES ? Math.min(...sizes) : 0;
+  };
+  const baselineCutoff = cutoff(baseline);
+  const targetCutoff = cutoff(target);
+
   const entries: SnapshotDiffEntry[] = [];
   let totalGrowthBytes = 0;
   let totalReclaimedBytes = 0;
 
   for (const itemPath of allPaths) {
-    const before = baseline.topNodes[itemPath];
-    const after = target.topNodes[itemPath];
+    const before = baseline.topNodes?.[itemPath];
+    const after = target.topNodes?.[itemPath];
+    if (!before && after && after.size <= baselineCutoff) continue;
+    if (!after && before && before.size <= targetCutoff) continue;
     const beforeBytes = before?.size ?? 0;
     const afterBytes = after?.size ?? 0;
     const deltaBytes = afterBytes - beforeBytes;
@@ -141,9 +90,12 @@ export function computeSnapshotDiff(
     });
   }
 
-  // Fallback totals if snapshot only had directories (e.g., imported folder-only report)
+  // Without any changed file on the list, use the folders, counting only the outermost of nested ones.
   if (totalGrowthBytes === 0 && totalReclaimedBytes === 0) {
+    const changed = new Set(entries.map((e) => e.path));
     for (const e of entries) {
+      const nested = [...changed].some((p) => p !== e.path && e.path.startsWith(p.replace(/[\\/]$/, "") + "\\"));
+      if (nested) continue;
       if (e.deltaBytes > 0) totalGrowthBytes += e.deltaBytes;
       else totalReclaimedBytes += Math.abs(e.deltaBytes);
     }

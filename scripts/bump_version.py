@@ -31,6 +31,8 @@ LOCATIONS: list[tuple[str, str, str]] = [
     ("app/__init__.py", _v(r'__version__ = "{V}"'), '__version__ = "{new}"'),
     ("installer/DriveSweep.iss", _v(r'#define MyAppVersion "{V}"'), '#define MyAppVersion "{new}"'),
     ("frontend/package.json", _v(r'"version": "{V}"'), '"version": "{new}"'),
+    ("frontend/package-lock.json", _v(r'"name": "drivesweep-ui",\n  "version": "{V}"'), '"name": "drivesweep-ui",\\n  "version": "{new}"'),
+    ("frontend/package-lock.json", _v(r'"name": "drivesweep-ui",\n      "version": "{V}"'), '"name": "drivesweep-ui",\\n      "version": "{new}"'),
     ("frontend/src/App.tsx", _v(r'useState\("{V}"\)'), 'useState("{new}")'),
     ("version_info.txt", _v(r"u'FileVersion', u'{V}\.0'"), "u'FileVersion', u'{new}.0'"),
     ("version_info.txt", _v(r"u'ProductVersion', u'{V}\.0'"), "u'ProductVersion', u'{new}.0'"),

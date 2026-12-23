@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import heapq
 import json
 import os
 import re
@@ -16,15 +17,15 @@ from pathlib import Path
 
 import psutil
 
+from app.logger import get_logger
 from app.ntfs_mft import try_ntfs_mft_scan
 from app.safety import (
-    CAUTION_EXTENSIONS,
+    DISPOSABLE_EXTENSIONS,
     ScanGuard,
     classify_path_risk,
     format_bytes,
     is_os_protected_path,
     is_personal_guarded_path,
-    strip_long_prefix,
     to_os_path,
 )
 
@@ -57,9 +58,24 @@ DEV_BLOAT_NAMES = {
     ".dart_tool",
     "zig-cache",
     "zig-out",
-    "CMakeFiles",
+    "cmakefiles",
     "target",
 }
+
+
+# These names are ordinary words too, so a folder only counts as rebuildable when the files a
+# build tool leaves in or next to it are there. Compared in lower case.
+_PROOF_INSIDE = {
+    "target": {"cachedir.tag", ".rustc_info.json", "maven-status", "classes"},
+    "venv": {"pyvenv.cfg"},
+    ".venv": {"pyvenv.cfg"},
+}
+_PROOF_BESIDE = {"target": {"cargo.toml", "pom.xml", "build.sbt"}}
+
+# The finished scans kept for switching back to a drive hold one entry per file, so they are
+# limited by total size as well as by number.
+_MAX_CACHED_SCANS = 6
+_MAX_CACHED_FILES = 1_500_000
 
 
 def _category_extensions_map() -> tuple[dict[str, set[str]], set[str]]:
@@ -209,6 +225,7 @@ class DriveScanner:
         self.scan_engine: str = "fast_scandir"
         self.is_cached: bool = False
         self._scan_cache: dict[str, dict] = {}
+        self._summary: dict | None = None
 
     def start_scan(self, root_path: str, *, force: bool = False) -> dict:
         norm_root = os.path.abspath(os.path.normpath(root_path))
@@ -217,13 +234,16 @@ class DriveScanner:
 
         cache_key = os.path.normcase(norm_root)
         self.cancel_scan()
-        if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=2.0)
 
         with self._lock:
+            # Every scan owns its cancel event. A scan that is still winding down keeps its own,
+            # already set, and can see from it that its results are no longer wanted.
+            cancel_event = threading.Event()
+            self._cancel_event = cancel_event
+            self._summary = None
             if not force and cache_key in self._scan_cache:
-                snap = self._scan_cache[cache_key]
-                self._cancel_event.clear()
+                snap = self._scan_cache.pop(cache_key)
+                self._scan_cache[cache_key] = snap  # most recently used last
                 self.status = "done"
                 self.error_message = ""
                 self.root_path = snap["root_path"]
@@ -241,7 +261,6 @@ class DriveScanner:
                 self.is_cached = True
                 return self.get_status()
 
-            self._cancel_event.clear()
             self.status = "scanning"
             self.error_message = ""
             self.root_path = norm_root
@@ -258,7 +277,7 @@ class DriveScanner:
             self._largest_files = []
             self._dev_artifacts = []
 
-        self._thread = threading.Thread(target=self._run_scan, args=(norm_root,), daemon=True)
+        self._thread = threading.Thread(target=self._run_scan, args=(norm_root, cancel_event), daemon=True)
         self._thread.start()
         return self.get_status()
 
@@ -293,16 +312,27 @@ class DriveScanner:
             }
 
     @staticmethod
-    def _is_reparse_or_symlink(entry: os.DirEntry) -> bool:
-        if entry.is_symlink():
+    def _is_real_dev_bloat(nodes: dict[str, DirNode], node: DirNode) -> bool:
+        """Check folders whose name alone does not prove they can be rebuilt."""
+        name = node.name.lower()
+        inside = _PROOF_INSIDE.get(name)
+        if inside is None:
             return True
-        if os.name == "nt":
-            try:
-                st = entry.stat(follow_symlinks=False)
-                attrs = getattr(st, "st_file_attributes", 0)
-                return bool(attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT)
-            except OSError:
+        if any(f[0].lower() in inside for f in node.files):
+            return True
+        if any(os.path.basename(c).lower() in inside for c in node.child_dirs):
+            return True
+        parent = nodes.get(node.parent_path or "")
+        beside = _PROOF_BESIDE.get(name, set())
+        return bool(parent and any(f[0].lower() in beside for f in parent.files))
+
+    @staticmethod
+    def _inside_dev_bloat(nodes: dict[str, DirNode], node: DirNode) -> bool:
+        parent = nodes.get(node.parent_path or "")
+        while parent is not None:
+            if parent.is_dev_bloat:
                 return True
+            parent = nodes.get(parent.parent_path or "")
         return False
 
     def _rebuild_derived_views(
@@ -331,8 +361,6 @@ class DriveScanner:
                     parent.latest_mtime = node.latest_mtime
 
         # Collect top 300 largest files using a single pass without duplicating full file list
-        import heapq
-
         top_heap: list[tuple[int, str, str, float, str]] = []
         for dpath, node in nodes.items():
             for fname, fsize, fmtime, fext in node.files:
@@ -347,7 +375,9 @@ class DriveScanner:
             fpath = os.path.join(dpath, fname)
             dnode = nodes.get(dpath)
             mtime_str, age_days = _format_mtime(fmtime)
-            risk = classify_path_risk(fpath, is_dir=False, age_days=age_days)
+            risk = classify_path_risk(
+                fpath, is_dir=False, age_days=age_days, is_dev_bloat=bool(dnode and dnode.is_dev_bloat)
+            )
             largest_files.append({
                 "path": fpath,
                 "dir_path": dpath,
@@ -365,11 +395,17 @@ class DriveScanner:
             })
 
         target_dev_paths = dev_paths if dev_paths is not None else [p for p, n in nodes.items() if n.is_dev_bloat]
+        for dp in target_dev_paths:
+            dnode = nodes.get(dp)
+            if dnode and dnode.is_dev_bloat and not self._is_real_dev_bloat(nodes, dnode):
+                dnode.is_dev_bloat = False
         dev_artifacts: list[dict] = []
         for dp in target_dev_paths:
             dnode = nodes.get(dp)
-            if not dnode or dnode.total_size <= 0:
+            if not dnode or not dnode.is_dev_bloat or dnode.total_size <= 0:
                 continue
+            if self._inside_dev_bloat(nodes, dnode):
+                continue  # already counted by the outer folder
             mtime_str, age_days = _format_mtime(dnode.latest_mtime)
             risk = classify_path_risk(dnode.path, is_dir=True, age_days=age_days, is_dev_bloat=True)
             dev_artifacts.append({
@@ -390,7 +426,8 @@ class DriveScanner:
         dev_artifacts.sort(key=lambda x: x["size_bytes"], reverse=True)
         return largest_files, dev_artifacts
 
-    def _run_scan(self, root_path: str) -> None:
+    def _run_scan(self, root_path: str, cancel_event: threading.Event) -> None:
+        started_at = time.monotonic()
         guard = ScanGuard()
         root_name = Path(root_path).name or root_path
         root_name_lower = root_name.lower()
@@ -432,7 +469,6 @@ class DriveScanner:
         splitext = os.path.splitext
         sep = os.sep
         dev_bloat_names = DEV_BLOAT_NAMES
-        cancel_event = self._cancel_event
 
         def worker() -> None:
             nonlocal active_workers, local_files_scanned, local_dirs_scanned, local_bytes_scanned, local_skipped
@@ -519,7 +555,9 @@ class DriveScanner:
                                         dir_mtime = fmtime
                             except OSError:
                                 skipped_here += 1
-                except OSError:
+                except Exception:
+                    # Not only OSError: a worker that dies here would leave the others waiting
+                    # for it forever.
                     skipped_here += 1
 
                 parent_node.own_size = own_size
@@ -540,11 +578,12 @@ class DriveScanner:
                         local_files_scanned += b_files
                         local_bytes_scanned += b_bytes
                         local_skipped += b_skipped
-                        self.dirs_scanned = local_dirs_scanned
-                        self.files_scanned = local_files_scanned
-                        self.bytes_scanned = local_bytes_scanned
-                        self.skipped_count = local_skipped
-                        self.current_path = last_dir
+                        if self._cancel_event is cancel_event:
+                            self.dirs_scanned = local_dirs_scanned
+                            self.files_scanned = local_files_scanned
+                            self.bytes_scanned = local_bytes_scanned
+                            self.skipped_count = local_skipped
+                            self.current_path = last_dir
                     b_dirs = 0
                     b_files = 0
                     b_bytes = 0
@@ -569,6 +608,8 @@ class DriveScanner:
             if is_nt and not cancel_event.is_set():
                 def _mft_progress(d_cnt: int, f_cnt: int, b_cnt: int, cur_p: str) -> None:
                     with self._lock:
+                        if self._cancel_event is not cancel_event:
+                            return
                         self.dirs_scanned = d_cnt
                         self.files_scanned = f_cnt
                         self.bytes_scanned = b_cnt
@@ -599,10 +640,14 @@ class DriveScanner:
                     if w_dev_paths:
                         dev_paths.extend(w_dev_paths)
 
+            if self._cancel_event is not cancel_event:
+                return  # another scan has started since
             largest_files, dev_artifacts = self._rebuild_derived_views(nodes, dev_paths)
             finished_mono = time.monotonic()
 
             with self._lock:
+                if self._cancel_event is not cancel_event:
+                    return
                 self._nodes = nodes
                 self._largest_files = largest_files
                 self._dev_artifacts = dev_artifacts
@@ -612,13 +657,11 @@ class DriveScanner:
                 self.skipped_count = local_skipped
                 self.scan_engine = engine_used
                 self.finished_at = finished_mono
-                cancelled = self._cancel_event.is_set()
+                cancelled = cancel_event.is_set()
                 self.status = "cancelled" if cancelled else "done"
                 if not cancelled:
                     cache_key = os.path.normcase(root_path)
-                    if cache_key not in self._scan_cache and len(self._scan_cache) >= 6:
-                        oldest_key = next(iter(self._scan_cache))
-                        del self._scan_cache[oldest_key]
+                    self._scan_cache.pop(cache_key, None)
                     self._scan_cache[cache_key] = {
                         "root_path": root_path,
                         "nodes": nodes,
@@ -629,13 +672,54 @@ class DriveScanner:
                         "bytes_scanned": local_bytes_scanned,
                         "skipped_count": local_skipped,
                         "scan_engine": engine_used,
-                        "elapsed_sec": max(0.0, finished_mono - self.started_at),
+                        "elapsed_sec": max(0.0, finished_mono - started_at),
                     }
+                    self._trim_scan_cache(keep=cache_key)
         except Exception as exc:
+            get_logger().exception("Scan of %s failed", root_path)
             with self._lock:
+                if self._cancel_event is not cancel_event:
+                    return
                 self.error_message = str(exc)
                 self.finished_at = time.monotonic()
                 self.status = "error"
+
+    def _trim_scan_cache(self, keep: str) -> None:
+        """Drop the least recently used scans until the rest fit. The newest one always stays."""
+        while len(self._scan_cache) > 1:
+            total = sum(int(snap["files_scanned"]) for snap in self._scan_cache.values())
+            if len(self._scan_cache) <= _MAX_CACHED_SCANS and total <= _MAX_CACHED_FILES:
+                return
+            oldest = next((key for key in self._scan_cache if key != keep), None)
+            if oldest is None:
+                return
+            del self._scan_cache[oldest]
+
+    def _find_node(self, raw_path: str) -> DirNode | None:
+        """Look a folder up, also when its letters have a different case than the scan recorded."""
+        norm = os.path.normpath(raw_path)
+        node = self._nodes.get(norm)
+        if node is not None:
+            return node
+        root = self._nodes.get(self.root_path)
+        if root is None or os.path.normcase("A") == "A":
+            return None  # case matters on this system
+        wanted = os.path.normcase(norm)
+        current: DirNode | None = root
+        while current is not None:
+            here = os.path.normcase(current.path)
+            if here == wanted:
+                return current
+            if not wanted.startswith(here.rstrip("\\/") + os.sep):
+                return None
+            following = None
+            for cpath in current.child_dirs:
+                cnorm = os.path.normcase(cpath)
+                if wanted == cnorm or wanted.startswith(cnorm + os.sep):
+                    following = self._nodes.get(cpath)
+                    break
+            current = following
+        return None
 
     def browse_folder(
         self,
@@ -653,74 +737,50 @@ class DriveScanner:
                 return {"error": f"Folder not indexed: {target}", "items": [], "total_items": 0}
 
             q = query.strip().lower()
-            entries: list[dict] = []
-
+            # Light rows first. Working out the safety text is the slow part, so only the rows
+            # of the requested page go through it.
+            rows: list[tuple[str, int, float, DirNode | None, str]] = []
             for cpath in node.child_dirs:
                 cnode = self._nodes.get(cpath)
-                if not cnode:
-                    continue
-                if q and q not in cnode.name.lower():
-                    continue
-                mtime_str, age_days = _format_mtime(cnode.latest_mtime)
-                risk = classify_path_risk(
-                    cnode.path,
-                    is_dir=True,
-                    age_days=age_days,
-                    is_dev_bloat=cnode.is_dev_bloat,
-                )
-                entries.append({
-                    "kind": "dir",
-                    "path": cnode.path,
-                    "name": cnode.name,
-                    "size_bytes": cnode.total_size,
-                    "size_human": format_bytes(cnode.total_size),
-                    "file_count": cnode.total_file_count,
-                    "mtime": cnode.latest_mtime,
-                    "mtime_str": mtime_str,
-                    "age_days": age_days,
-                    "ext": "",
-                    "is_protected": cnode.is_protected,
-                    "is_personal": cnode.is_personal,
-                    "is_dev_bloat": cnode.is_dev_bloat,
-                    "risk_level": risk["risk_level"],
-                    "risk_reason": risk["risk_reason"],
-                })
-
+                if cnode and (not q or q in cnode.name.lower()):
+                    rows.append((cnode.name, cnode.total_size, cnode.latest_mtime, cnode, ""))
             for fname, fsize, fmtime, ext in node.files:
-                if q and q not in fname.lower():
-                    continue
-                fpath = os.path.join(node.path, fname)
-                mtime_str, age_days = _format_mtime(fmtime)
-                risk = classify_path_risk(fpath, is_dir=False, age_days=age_days)
-                entries.append({
-                    "kind": "file",
-                    "path": fpath,
-                    "name": fname,
-                    "size_bytes": fsize,
-                    "size_human": format_bytes(fsize),
-                    "file_count": 1,
-                    "mtime": fmtime,
+                if not q or q in fname.lower():
+                    rows.append((fname, fsize, fmtime, None, ext))
+
+            if sort_by == "name":
+                rows.sort(key=lambda e: (0 if e[3] else 1, e[0].lower()))
+            elif sort_by == "mtime":
+                rows.sort(key=lambda e: e[2], reverse=True)
+            elif sort_by == "oldest":
+                rows.sort(key=lambda e: e[2] or float("inf"))
+            else:
+                rows.sort(key=lambda e: e[1], reverse=True)
+
+            total_items = len(rows)
+            page: list[dict] = []
+            for name, size, mtime, cnode, ext in rows[offset : offset + limit]:
+                path = cnode.path if cnode else os.path.join(node.path, name)
+                is_dev = bool(cnode and cnode.is_dev_bloat)
+                mtime_str, age_days = _format_mtime(mtime)
+                risk = classify_path_risk(path, is_dir=cnode is not None, age_days=age_days, is_dev_bloat=is_dev)
+                page.append({
+                    "kind": "dir" if cnode else "file",
+                    "path": path,
+                    "name": name,
+                    "size_bytes": size,
+                    "size_human": format_bytes(size),
+                    "file_count": cnode.total_file_count if cnode else 1,
+                    "mtime": mtime,
                     "mtime_str": mtime_str,
                     "age_days": age_days,
                     "ext": ext,
-                    "is_protected": node.is_protected or is_os_protected_path(fpath),
-                    "is_personal": node.is_personal,
-                    "is_dev_bloat": False,
+                    "is_protected": cnode.is_protected if cnode else (node.is_protected or is_os_protected_path(path)),
+                    "is_personal": (cnode or node).is_personal,
+                    "is_dev_bloat": is_dev,
                     "risk_level": risk["risk_level"],
                     "risk_reason": risk["risk_reason"],
                 })
-
-            if sort_by == "name":
-                entries.sort(key=lambda e: (0 if e["kind"] == "dir" else 1, e["name"].lower()))
-            elif sort_by == "mtime":
-                entries.sort(key=lambda e: e["mtime"], reverse=True)
-            elif sort_by == "oldest":
-                entries.sort(key=lambda e: e["mtime"] or float("inf"))
-            else:
-                entries.sort(key=lambda e: e["size_bytes"], reverse=True)
-
-            total_items = len(entries)
-            page = entries[offset : offset + limit]
 
             breadcrumbs: list[dict] = []
             cur: str | None = node.path
@@ -804,7 +864,9 @@ class DriveScanner:
                 fpath = os.path.join(dpath, fname)
                 dnode = self._nodes.get(dpath)
                 mtime_str, age_days = _format_mtime(fmtime)
-                risk = classify_path_risk(fpath, is_dir=False, age_days=age_days)
+                risk = classify_path_risk(
+                    fpath, is_dir=False, age_days=age_days, is_dev_bloat=bool(dnode and dnode.is_dev_bloat)
+                )
                 items.append({
                     "kind": "file",
                     "path": fpath,
@@ -971,7 +1033,7 @@ class DriveScanner:
 
                     if node.is_protected:
                         rk = "critical"
-                    elif node.is_personal or fext in CAUTION_EXTENSIONS:
+                    elif node.is_personal or not (node.is_dev_bloat or fext in DISPOSABLE_EXTENSIONS):
                         rk = "caution"
                     else:
                         rk = "safe"
@@ -1086,7 +1148,7 @@ class DriveScanner:
                     "percent": round((node.own_size / total) * 100.0, 1),
                     "file_count": node.own_file_count,
                     "has_children": False,
-                    "risk_level": "caution" if node.is_personal else ("critical" if node.is_protected else "safe"),
+                    "risk_level": "caution" if node.is_personal else ("critical" if node.is_protected else "caution"),
                     "mtime_str": "",
                 })
 
@@ -1105,7 +1167,7 @@ class DriveScanner:
                     "percent": round((tail_bytes / total) * 100.0, 1),
                     "file_count": tail_files,
                     "has_children": False,
-                    "risk_level": "safe",
+                    "risk_level": "caution",
                     "mtime_str": "",
                 })
                 items = head
@@ -1215,42 +1277,50 @@ class DriveScanner:
             return
 
         with self._lock:
-            def is_removed(p: str) -> bool:
-                pn = os.path.normcase(os.path.normpath(p))
-                if pn in deleted_set:
-                    return True
-                for d in deleted_set:
-                    if pn.startswith(d.rstrip("\\/") + os.sep):
-                        return True
-                for c in cleared_set:
-                    if pn.startswith(c.rstrip("\\/") + os.sep):
-                        return True
-                return False
+            self._summary = None
+            root_norm = os.path.normcase(os.path.normpath(self.root_path)) if self.root_path else ""
 
-            for dpath, node in list(self._nodes.items()):
-                if is_removed(dpath):
-                    del self._nodes[dpath]
+            def drop_subtree(paths: list[str]) -> None:
+                stack = list(paths)
+                while stack:
+                    gone = self._nodes.pop(stack.pop(), None)
+                    if gone is not None:
+                        stack.extend(gone.child_dirs)
+
+            files_by_parent: dict[str, set[str]] = {}
+            for raw in deleted_paths:
+                norm = os.path.normcase(os.path.normpath(raw))
+                if root_norm and (root_norm == norm or root_norm.startswith(norm.rstrip("\\/") + os.sep)):
+                    self._nodes.clear()
+                    break
+                node = self._find_node(raw)
+                if node is not None:
+                    parent = self._nodes.get(node.parent_path or "")
+                    if parent is not None:
+                        parent.child_dirs = [c for c in parent.child_dirs if c != node.path]
+                    drop_subtree([node.path])
                     continue
+                parent = self._find_node(os.path.dirname(os.path.normpath(raw)))
+                if parent is not None:
+                    files_by_parent.setdefault(parent.path, set()).add(os.path.basename(norm))
 
-                dpath_norm = os.path.normcase(os.path.normpath(dpath))
-                if dpath_norm in cleared_set:
-                    node.child_dirs = []
-                    node.files = []
-                    node.own_size = 0
-                    node.own_file_count = 0
+            for dpath, gone_names in files_by_parent.items():
+                node = self._nodes.get(dpath)
+                if node is None:
                     continue
+                node.files = [tup for tup in node.files if os.path.normcase(tup[0]) not in gone_names]
+                node.own_size = sum(tup[1] for tup in node.files)
+                node.own_file_count = len(node.files)
 
-                node.child_dirs = [c for c in node.child_dirs if not is_removed(c)]
-                kept_files = []
-                own_size = 0
-                for tup in node.files:
-                    fpath = os.path.join(dpath, tup[0])
-                    if not is_removed(fpath):
-                        kept_files.append(tup)
-                        own_size += tup[1]
-                node.files = kept_files
-                node.own_size = own_size
-                node.own_file_count = len(kept_files)
+            for raw in cleared_contents_paths or []:
+                node = self._find_node(raw)
+                if node is None:
+                    continue
+                drop_subtree(node.child_dirs)
+                node.child_dirs = []
+                node.files = []
+                node.own_size = 0
+                node.own_file_count = 0
 
             largest_files, dev_artifacts = self._rebuild_derived_views(self._nodes)
             self._largest_files = largest_files
@@ -1284,95 +1354,21 @@ class DriveScanner:
         *,
         max_depth: int = 4,
         max_children: int = 80,
+        max_nodes: int = 6000,
     ) -> dict:
         """Serialize the indexed tree as a StorageNode hierarchy for the Treemap/Sunburst UI."""
-        cat_map = {
-            "Code & Packages": "dev",
-            "Logs, Cache & Temp": "cache",
-            "Media & Video": "media",
-            "Archives & Images": "archive",
-            "Documents & Data": "documents",
-        }
-        cat_exts, _ = _category_extensions_map()
-        ext_to_cat: dict[str, str] = {}
-        for display_cat, exts in cat_exts.items():
-            mapped = cat_map.get(display_cat, "other")
-            for ext in exts:
-                ext_to_cat[ext] = mapped
-
-        def _map_safety(risk_level: str, is_protected: bool) -> str:
-            if is_protected or risk_level == "critical":
-                return "protected"
-            if risk_level == "safe":
-                return "safe"
-            return "review"
+        ext_to_cat = _ext_to_storage_category()
 
         with self._lock:
-            target = os.path.normpath(folder_path) if folder_path else self.root_path
-            if not target or target not in self._nodes:
+            node = self._find_node(folder_path or self.root_path) if self.root_path else None
+            if node is None:
                 return {"error": "No scanned folder available."}
 
-            def build_node(dpath: str, depth: int) -> dict:
-                node = self._nodes[dpath]
+            def dir_out(node: DirNode) -> dict:
                 mtime_str, age_days = _format_mtime(node.latest_mtime)
                 risk = classify_path_risk(
-                    node.path,
-                    is_dir=True,
-                    age_days=age_days,
-                    is_dev_bloat=node.is_dev_bloat,
+                    node.path, is_dir=True, age_days=age_days, is_dev_bloat=node.is_dev_bloat
                 )
-                safety = _map_safety(risk["risk_level"], node.is_protected)
-                category = "system" if node.is_protected else ("dev" if node.is_dev_bloat else "other")
-
-                children_out: list[dict] = []
-                if depth < max_depth:
-                    raw_children: list[tuple[int, str, object]] = []
-                    for cpath in node.child_dirs:
-                        cnode = self._nodes.get(cpath)
-                        if cnode and cnode.total_size > 0:
-                            raw_children.append((cnode.total_size, "dir", cpath))
-                    for tup in node.files:
-                        if tup[1] > 0:
-                            raw_children.append((tup[1], "file", tup))
-
-                    raw_children.sort(key=lambda x: x[0], reverse=True)
-                    for _sz, kind, payload in raw_children[:max_children]:
-                        if kind == "dir":
-                            children_out.append(build_node(str(payload), depth + 1))
-                        else:
-                            fname, fsize, fmtime, ext = payload  # type: ignore[misc]
-                            fpath = os.path.join(node.path, fname)
-                            fm_str, f_age = _format_mtime(fmtime)
-                            f_prot = node.is_protected or is_os_protected_path(fpath)
-                            f_risk = classify_path_risk(fpath, is_dir=False, age_days=f_age)
-                            f_cat = "system" if f_prot else ("dev" if node.is_dev_bloat else ext_to_cat.get(ext, "other"))
-                            children_out.append(
-                                {
-                                    "id": fpath,
-                                    "name": fname,
-                                    "path": fpath,
-                                    "kind": "file",
-                                    "size": fsize,
-                                    "itemCount": 1,
-                                    "modifiedAt": fm_str,
-                                    "ageDays": f_age,
-                                    "ext": ext,
-                                    "category": f_cat,
-                                    "safety": _map_safety(f_risk["risk_level"], f_prot),
-                                    "riskReason": f_risk["risk_reason"],
-                                    "isDevBloat": False,
-                                }
-                            )
-
-                    # Infer dominant category for non-system/non-dev directories
-                    if category == "other" and children_out:
-                        cat_sizes: dict[str, int] = {}
-                        for ch in children_out:
-                            cc = ch.get("category", "other")
-                            cat_sizes[cc] = cat_sizes.get(cc, 0) + int(ch.get("size", 0))
-                        if cat_sizes:
-                            category = max(cat_sizes.items(), key=lambda kv: kv[1])[0]
-
                 return {
                     "id": node.path,
                     "name": node.name or node.path,
@@ -1383,25 +1379,119 @@ class DriveScanner:
                     "modifiedAt": mtime_str,
                     "ageDays": age_days,
                     "ext": "",
-                    "category": category,
-                    "safety": safety,
+                    "category": "system" if node.is_protected else ("dev" if node.is_dev_bloat else "other"),
+                    "safety": _storage_safety(risk["risk_level"], node.is_protected),
                     "riskReason": risk["risk_reason"],
                     "isDevBloat": node.is_dev_bloat,
-                    "children": children_out,
+                    "hasMore": node.total_size > 0,
+                    "children": [],
                 }
 
-            return {
-                "root_path": self.root_path,
-                "scan_engine": self.scan_engine,
-                "tree": build_node(target, 0),
-            }
+            def file_out(node: DirNode, tup: tuple[str, int, float, str]) -> dict:
+                fname, fsize, fmtime, ext = tup
+                fpath = os.path.join(node.path, fname)
+                fm_str, f_age = _format_mtime(fmtime)
+                f_prot = node.is_protected or is_os_protected_path(fpath)
+                f_risk = classify_path_risk(
+                    fpath, is_dir=False, age_days=f_age, is_dev_bloat=node.is_dev_bloat
+                )
+                return {
+                    "id": fpath,
+                    "name": fname,
+                    "path": fpath,
+                    "kind": "file",
+                    "size": fsize,
+                    "itemCount": 1,
+                    "modifiedAt": fm_str,
+                    "ageDays": f_age,
+                    "ext": ext,
+                    "category": "system" if f_prot else ("dev" if node.is_dev_bloat else ext_to_cat.get(ext, "other")),
+                    "safety": _storage_safety(f_risk["risk_level"], f_prot),
+                    "riskReason": f_risk["risk_reason"],
+                    "isDevBloat": False,
+                }
+
+            # Open the biggest folders first until the node budget is used up, so a drive with
+            # very many folders still answers fast and what is left out is always the smallest.
+            tree = dir_out(node)
+            opened: list[dict] = []
+            budget = max_nodes
+            queue: list[tuple[int, int, int, DirNode, dict]] = [(-node.total_size, 0, 0, node, tree)]
+            order = 0
+            while queue and budget > 0:
+                _neg, _order, depth, current, out = heapq.heappop(queue)
+                children: list[tuple[int, DirNode | None, tuple | None]] = []
+                for cpath in current.child_dirs:
+                    cnode = self._nodes.get(cpath)
+                    if cnode and cnode.total_size > 0:
+                        children.append((cnode.total_size, cnode, None))
+                children.extend((tup[1], None, tup) for tup in current.files if tup[1] > 0)
+                children.sort(key=lambda child: child[0], reverse=True)
+                shown = children[: min(max_children, budget)]
+                budget -= len(shown)
+                for _size, cnode, tup in shown:
+                    if cnode is None:
+                        out["children"].append(file_out(current, tup))
+                        continue
+                    child = dir_out(cnode)
+                    out["children"].append(child)
+                    if depth + 1 < max_depth:
+                        order += 1
+                        heapq.heappush(queue, (-cnode.total_size, order, depth + 1, cnode, child))
+                out["hasMore"] = len(shown) < len(children)
+                opened.append(out)
+
+            # Name each plain folder after the kind of data that fills it, innermost first.
+            for out in reversed(opened):
+                if out["category"] != "other" or not out["children"]:
+                    continue
+                sizes: dict[str, int] = {}
+                for child in out["children"]:
+                    sizes[child["category"]] = sizes.get(child["category"], 0) + child["size"]
+                out["category"] = max(sizes.items(), key=lambda kv: kv[1])[0]
+
+            result = {"root_path": self.root_path, "scan_engine": self.scan_engine, "tree": tree}
+            if node.path == self.root_path:
+                result["summary"] = self._scan_summary()
+            return result
+
+    def _scan_summary(self) -> dict:
+        """Totals over every scanned file. The map holds only the largest items, so adding it up
+        would report too little."""
+        if self._summary is not None:
+            return self._summary
+        ext_to_cat = _ext_to_storage_category()
+        by_category: dict[str, int] = {}
+        reclaimable = 0
+        inside: dict[str, bool] = {}
+        # Parents come before children, so each folder can ask its parent.
+        for dpath in sorted(self._nodes, key=lambda p: p.count(os.sep)):
+            node = self._nodes[dpath]
+            in_bloat = node.is_dev_bloat or inside.get(node.parent_path or "", False)
+            inside[dpath] = in_bloat
+            for _name, size, _mtime, ext in node.files:
+                if node.is_protected:
+                    category = "system"
+                elif in_bloat:
+                    category = "dev"
+                else:
+                    category = ext_to_cat.get(ext, "other")
+                by_category[category] = by_category.get(category, 0) + size
+                if not node.is_protected and not node.is_personal and (
+                    in_bloat or (category == "cache" and ext not in (".bak", ".old"))
+                ):
+                    reclaimable += size
+        self._summary = {
+            "totalBytes": sum(by_category.values()),
+            "byCategory": by_category,
+            "reclaimableBytes": reclaimable,
+        }
+        return self._summary
 
     def get_explorer_items(self, file_limit: int = 1000, folder_limit: int = 400) -> dict:
         """Largest files and rebuildable cache folders across the WHOLE scan, in the same shape
         as get_storage_tree nodes. The map only keeps the biggest items four levels deep, so
         Explorer & Bloat reads its lists from here to find big files wherever they are."""
-        import heapq
-
         ext_to_cat = _ext_to_storage_category()
         with self._lock:
             if not self.root_path:
@@ -1411,10 +1501,7 @@ class DriveScanner:
             for dpath, node in self._nodes.items():
                 if node.is_dev_bloat and node.total_size > 0:
                     # list only the outermost cache, not caches nested inside it
-                    anc = self._nodes.get(node.parent_path or "")
-                    while anc is not None and not anc.is_dev_bloat:
-                        anc = self._nodes.get(anc.parent_path or "")
-                    if anc is None:
+                    if not self._inside_dev_bloat(self._nodes, node):
                         bloat_nodes.append(node)
                 for fname, fsize, fmtime, ext in node.files:
                     if fsize <= 0:
@@ -1436,7 +1523,7 @@ class DriveScanner:
             fpath = os.path.join(dpath, fname)
             fm_str, f_age = _format_mtime(fmtime)
             f_prot = d_prot or is_os_protected_path(fpath)
-            f_risk = classify_path_risk(fpath, is_dir=False, age_days=f_age)
+            f_risk = classify_path_risk(fpath, is_dir=False, age_days=f_age, is_dev_bloat=d_dev)
             files_out.append({
                 "id": fpath, "name": fname, "path": fpath, "kind": "file", "size": fsize,
                 "itemCount": 1, "modifiedAt": fm_str, "ageDays": f_age, "ext": ext,
@@ -1480,6 +1567,8 @@ class DriveScanner:
             "coverage": ("web", "Rebuilt on next test coverage run"),
             ".cache": ("other", "Rebuilt automatically by tool"),
         }
+        # Everyday folder names: only a build output when the project file is next to them.
+        generic_names = {"dist", "build", "coverage", ".cache"}
         manifests: dict[str, tuple[str, str]] = {
             "package.json": ("node", "Node.js / TypeScript"),
             "package-lock.json": ("node", "Node.js / TypeScript"),
@@ -1508,8 +1597,8 @@ class DriveScanner:
             for dpath, node in self._nodes.items():
                 if node.is_protected or node.name.lower() in cache_hints:
                     continue
-                if not node.child_dirs:
-                    continue
+                if not node.child_dirs or node.is_dev_bloat or self._inside_dev_bloat(self._nodes, node):
+                    continue  # a package inside node_modules is not a project of its own
 
                 manifest_eco: str | None = None
                 manifest_label = ""
@@ -1530,6 +1619,10 @@ class DriveScanner:
                     if not cnode or cnode.total_size <= 0:
                         continue
                     clow = cnode.name.lower()
+                    if clow in DEV_BLOAT_NAMES and not cnode.is_dev_bloat:
+                        continue
+                    if clow in generic_names and not manifest_eco:
+                        continue
                     if clow in cache_hints:
                         hint_eco, rebuild_cmd = cache_hints[clow]
                         _mstr, cage = _format_mtime(cnode.latest_mtime)

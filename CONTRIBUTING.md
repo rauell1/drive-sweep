@@ -5,7 +5,7 @@ Thanks for helping. Bug reports, ideas, translations and pull requests are all w
 ## Reporting bugs and ideas
 
 - Use the issue forms under **Issues > New issue**. They ask for the details needed to reproduce a problem.
-- For a crash or error, attach the relevant part of the diagnostics log (**Settings & Updates > Open Diagnostics Log**). Remove any file paths you do not want to share.
+- For a crash or error, attach the relevant part of the diagnostics log (**Settings > Open Diagnostics Log**). Remove any file paths you do not want to share.
 - **Security problems:** do not open a public issue; follow [SECURITY.md](SECURITY.md).
 
 ## Development setup (Windows)
@@ -20,7 +20,7 @@ python -m venv .venv
 
 - Run the tests: `.\.venv\Scripts\python.exe -m pytest -v`. Most tests also run on Linux; Windows only tests skip there.
 - Build the executables and installer locally: `.\build.ps1` (Inno Setup needed for the installer).
-- The interface is plain HTML, CSS and JavaScript in `app/ui/`; the Python backend is in `app/`.
+- The Python backend is in `app/`. The interface is React and TypeScript in `frontend/`, built into `app/ui/`.
 
 ## Pull requests
 
@@ -37,6 +37,7 @@ DriveSweep deletes files, closes apps and changes startup settings, sometimes wi
 - Never follow folder links (junctions, symbolic links, mount points) while deleting.
 - Never put a file path or other untrusted text inside a command line; pass it as a separate argument or an environment variable.
 - Personal folders are never selected automatically.
+- An item is rated Safe only when a rule recognises it as disposable. Anything else is rated for review.
 - Anything that permanently removes data or closes an app asks first, and the Python side refuses without that confirmation (see `empty_recycle_bin` and `close_app_group`).
 - Apps are asked to close (like clicking X), never force-killed, and only apps running under the user's own account; never Windows system processes, services or other accounts.
 - Startup changes are reversible (the StartupApproved on or off setting), never deletions of Run entries.

@@ -14,17 +14,18 @@ import type {
   AdvisorTarget,
   AppLanguage,
   CleanupTarget,
-  StorageNode,
 } from "../types";
 import { formatBytes, formatNumber, isPathExcluded, middleTruncatePath, normPath } from "../lib/format";
-import { detectDevProjects, type DetectedProject, type ProjectEcosystem } from "../lib/projectDetector";
+import type { DetectedProject, ProjectEcosystem } from "../lib/projectDetector";
 import { t } from "../lib/i18n";
 
 interface DevProjectsViewProps {
   lang: AppLanguage;
   source: ActiveSource;
-  tree: StorageNode;
-  nativeProjects?: DetectedProject[] | null;
+  /** False until a drive or folder has been scanned. */
+  scanned: boolean;
+  /** Null while the projects are still being looked up. */
+  nativeProjects: DetectedProject[] | null;
   exclusions: string[];
   stagedPaths: Set<string>;
   onToggleStageTarget: (target: CleanupTarget) => void;
@@ -37,7 +38,7 @@ interface DevProjectsViewProps {
 export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
   lang,
   source,
-  tree,
+  scanned,
   nativeProjects,
   exclusions,
   stagedPaths,
@@ -51,10 +52,8 @@ export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
   const [ecoFilter, setEcoFilter] = useState<ProjectEcosystem | "all">("all");
   const [minIdleDays, setMinIdleDays] = useState<number>(0);
 
-  const projects = useMemo(
-    () => nativeProjects ?? detectDevProjects(tree),
-    [nativeProjects, tree]
-  );
+  const projects = useMemo(() => nativeProjects ?? [], [nativeProjects]);
+  const loading = scanned && nativeProjects === null;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -80,9 +79,9 @@ export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
     for (const p of projects) {
       totalCache += p.cacheBytes;
       if (p.idleDays >= 90) {
-        stale90Cache += p.cacheBytes;
         for (const c of p.caches) {
           if (!isPathExcluded(c.path, exclusions)) {
+            stale90Cache += c.sizeBytes;
             staleTargets.push({
               id: c.id,
               label: `${p.name}/${c.name}`,
@@ -140,7 +139,7 @@ export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
           <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
             {formatNumber(projects.length)}
           </div>
-          <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 break-words [overflow-wrap:anywhere]">
             {L("inside {label}", { label: source.label })}
           </div>
         </div>
@@ -148,10 +147,10 @@ export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
           <div className="text-[11px] uppercase tracking-wider font-medium text-slate-500 dark:text-slate-400">
             {t(lang, "rebuildableCaches")}
           </div>
-          <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+          <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
             {formatBytes(summary.totalCache)}
           </div>
-          <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 break-words [overflow-wrap:anywhere]">
             {"node_modules, target, .venv, .next, dist"}
           </div>
         </div>
@@ -159,10 +158,10 @@ export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
           <div className="text-[11px] uppercase tracking-wider font-medium text-slate-500 dark:text-slate-400">
             {t(lang, "staleCaches90d")}
           </div>
-          <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-amber-600 dark:text-amber-400">
+          <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-amber-700 dark:text-amber-400">
             {formatBytes(summary.stale90Cache)}
           </div>
-          <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 break-words [overflow-wrap:anywhere]">
             {L("{length} idle build folders safe to purge", { length: summary.staleTargets.length })}
           </div>
         </div>
@@ -177,6 +176,7 @@ export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={L("Filter projects by name, stack, or path...")}
+            aria-label={L("Filter projects by name, stack, or path...")}
             className="w-full bg-transparent text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
           />
         </div>
@@ -213,7 +213,7 @@ export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
         <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] p-10 text-center space-y-2">
           <Code2 className="w-6 h-6 mx-auto text-slate-400" />
           <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
-            {L("No coding projects found here")}
+            {loading ? L("Looking for coding projects...") : L("No coding projects found here")}
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
             {L("Scan a drive or folder that holds your code. Projects are recognised by files such as package.json, Cargo.toml or pyproject.toml.")}
@@ -253,7 +253,7 @@ export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
                       <span
                         className={`text-xs font-mono tabular-nums ${
                           proj.idleDays >= 90
-                            ? "text-amber-600 dark:text-amber-400 font-medium"
+                            ? "text-amber-700 dark:text-amber-400 font-medium"
                             : "text-slate-500 dark:text-slate-400"
                         }`}
                       >
@@ -264,7 +264,7 @@ export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
                         {proj.manifestMarker}
                       </span>
                     </div>
-                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5" title={proj.path}>
                       {middleTruncatePath(proj.path, 76)}
                     </div>
                   </div>
@@ -285,7 +285,7 @@ export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-blue-600 text-white hover:bg-blue-700"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        {L("Clean {cacheBytes}", { cacheBytes: formatBytes(proj.cacheBytes) })}
+                        {L("Clean {cacheBytes}", { cacheBytes: formatBytes(cacheTargets.reduce((sum, c) => sum + c.sizeBytes, 0)) })}
                       </button>
                     )}
                   </div>
@@ -297,7 +297,7 @@ export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
                     <span className="text-slate-600 dark:text-slate-400">
                       {L("Source & Data: {sourceBytes}", { sourceBytes: formatBytes(proj.sourceBytes) })}
                     </span>
-                    <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                    <span className="text-emerald-700 dark:text-emerald-400 font-medium">
                       {L("Rebuildable Cache: {cacheBytes} ({cacheRatioPct}%)", { cacheBytes: formatBytes(proj.cacheBytes), cacheRatioPct: proj.cacheRatioPct })}
                     </span>
                   </div>
@@ -337,11 +337,13 @@ export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
                               type="button"
                               disabled={excluded}
                               onClick={() => onToggleStageTarget(target)}
-                              className="text-slate-400 hover:text-blue-600 disabled:opacity-30"
+                              className="text-slate-500 dark:text-slate-400 hover:text-blue-600 disabled:opacity-30"
                               title={L("Stage in What-If Space Preview")}
+                              aria-pressed={staged}
+                              aria-label={L("Stage {name}", { name: `${proj.name}/${cache.name}` })}
                             >
                               {staged ? (
-                                <CheckSquare className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                                <CheckSquare className="w-4 h-4 text-amber-700 dark:text-amber-400" />
                               ) : (
                                 <Square className="w-4 h-4" />
                               )}
@@ -379,6 +381,7 @@ export const DevProjectsView: React.FC<DevProjectsViewProps> = ({
                               }
                               className="p-1.5 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40"
                               title={L("Ask AI Cleanup Advisor")}
+                              aria-label={L("Ask AI Cleanup Advisor")}
                             >
                               <Sparkles className="w-3.5 h-3.5" />
                             </button>

@@ -1,6 +1,6 @@
 ; Inno Setup script for DriveSweep Windows Installer
 #define MyAppName "DriveSweep"
-#define MyAppVersion "0.9.3"
+#define MyAppVersion "0.10.0"
 #define MyAppPublisher "Roy Otieno"
 #define MyAppURL "https://github.com/rauell1/drive-sweep"
 #define MyAppExeName "DriveSweep.exe"
@@ -46,6 +46,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[InstallDelete]
+; The interface files have a new name in every version; remove the old ones before copying.
+Type: filesandordirs; Name: "{app}\_internal\app\ui"
 
 [Files]
 Source: "..\dist\DriveSweep-win64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

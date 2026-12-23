@@ -13,7 +13,6 @@ import {
   Shield,
   Sparkles,
   Square,
-  Trash2,
 } from "lucide-react";
 import type {
   ActiveSource,
@@ -23,6 +22,7 @@ import type {
   DuplicateGroup,
   StorageCategory,
   StorageNode,
+  ToastMessage,
 } from "../types";
 import {
   CATEGORY_META,
@@ -33,7 +33,8 @@ import {
   middleTruncatePath,
   normPath,
 } from "../lib/format";
-import { findFuzzyDuplicates, type FuzzyDuplicateGroup } from "../lib/fuzzyDuplicates";
+import type { FuzzyDuplicateGroup } from "../lib/fuzzyDuplicates";
+import { SelectionBar } from "./SelectionBar";
 import { t } from "../lib/i18n";
 
 interface ExplorerBloatViewProps {
@@ -55,6 +56,8 @@ interface ExplorerBloatViewProps {
   onToggleStageTarget: (target: CleanupTarget) => void;
   onQueueCleanup: (targets: CleanupTarget[]) => void;
   onOpenInExplorer: (path: string) => void;
+  onMessage: (tone: ToastMessage["tone"], title: string, detail?: string) => void;
+  cleanedPaths: string[];
 }
 
 const MAX_ROWS = 300;
@@ -80,6 +83,8 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
   onToggleStageTarget,
   onQueueCleanup,
   onOpenInExplorer,
+  onMessage,
+  cleanedPaths,
 }) => {
   const [subTab, setSubTab] = useState<ExplorerSubTab>(tree.id === "empty" ? "alldrives" : "largest");
   const [query, setQuery] = useState("");
@@ -90,13 +95,9 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
   const [dupKeepStrategy, setDupKeepStrategy] = useState<DupKeepStrategy>("newest");
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
 
-  const fuzzyGroups = useMemo(
-    () =>
-      nativeFuzzyGroups ?? (source.kind === "local" ? [] : findFuzzyDuplicates(tree, exclusions, 1024 * 1024)),
-    [nativeFuzzyGroups, source.kind, tree, exclusions]
-  );
+  const fuzzyGroups = useMemo(() => nativeFuzzyGroups ?? [], [nativeFuzzyGroups]);
 
-  const fuzzyLoading = nativeFuzzyGroups === null && source.kind === "local" && tree.id !== "empty";
+  const fuzzyLoading = !nativeFuzzyGroups && tree.id !== "empty";
 
   const fuzzyReclaimableTotal = useMemo(
     () => fuzzyGroups.reduce((acc, g) => acc + g.reclaimableBytes, 0),
@@ -178,7 +179,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
             path: item.path,
             sizeBytes: item.sizeBytes,
             safety: item.safety,
-            reason: `${g.reason} (${item.matchTag})`,
+            reason: `${L(g.reason)} (${L(item.matchTag)})`,
           });
         }
       }
@@ -208,9 +209,44 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
     });
   };
 
+  /** A copy that stays whatever is ticked: a protected file or one on the Always Keep list. */
+  const isLocked = (copy: DuplicateGroup["copies"][number]) =>
+    copy.safety === "protected" || isPathExcluded(copy.path, exclusions);
+
+  const toggleCopy = (group: DuplicateGroup, path: string) => {
+    const othersGone = group.copies.every((c) => c.path === path || (selectedPaths.has(c.path) && !isLocked(c)));
+    if (!selectedPaths.has(path) && othersGone) {
+      onMessage("warning", L("Keep at least one copy"), L("Every other copy of this file is already selected."));
+      return;
+    }
+    togglePath(path, false);
+  };
+
+  // The same copies can also be ticked in the other lists, so the last check is made here.
+  const reviewSelected = () => {
+    const chosen = new Set(selectedTargets.map((item) => item.path));
+    let kept = 0;
+    for (const group of duplicates) {
+      if (!group.copies.every((c) => chosen.has(c.path))) continue;
+      const keeper = pickKeeperPath(group.copies);
+      if (keeper) chosen.delete(keeper);
+      kept += 1;
+    }
+    if (kept) {
+      onMessage(
+        "info",
+        L("One copy of each file is kept"),
+        L("Every copy of a duplicate was selected, so DriveSweep left one out.")
+      );
+    }
+    onQueueCleanup(selectedTargets.filter((item) => chosen.has(item.path)));
+  };
+
   const pickKeeperPath = (copies: DuplicateGroup["copies"]): string | null => {
     if (copies.length === 0) return null;
-    const ordered = [...copies].sort((a, b) => {
+    // A copy that cannot be deleted is the one to keep, so nothing extra is left behind.
+    const locked = copies.filter(isLocked);
+    const ordered = [...(locked.length ? locked : copies)].sort((a, b) => {
       if (dupKeepStrategy === "oldest") {
         return a.modifiedAt.localeCompare(b.modifiedAt) || a.path.length - b.path.length;
       }
@@ -227,9 +263,8 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
     for (const g of duplicates) {
       const keeper = pickKeeperPath(g.copies);
       for (const c of g.copies) {
-        if (c.path !== keeper && !isPathExcluded(c.path, exclusions)) {
-          next.add(c.path);
-        }
+        if (c.path !== keeper && !isLocked(c)) next.add(c.path);
+        else next.delete(c.path);
       }
     }
     setSelectedPaths(next);
@@ -239,7 +274,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
     const next = new Set(selectedPaths);
     for (const g of fuzzyGroups) {
       for (const item of g.items) {
-        if (!item.keepRecommended && !isPathExcluded(item.path, exclusions)) {
+        if (!item.keepRecommended && item.safety !== "protected" && !isPathExcluded(item.path, exclusions)) {
           next.add(item.path);
         }
       }
@@ -248,7 +283,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 pb-20">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
@@ -274,6 +309,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
             <button
               key={id}
               type="button"
+              aria-pressed={subTab === id}
               onClick={() => setSubTab(id)}
               className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${
                 subTab === id
@@ -293,6 +329,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
           onQueueCleanup={onQueueCleanup}
           onToggleExclusion={onToggleExclusion}
           onOpenInExplorer={onOpenInExplorer}
+          cleanedPaths={cleanedPaths}
         />
       ) : subTab === "find" ? (
         <FindAnyFilePanel
@@ -303,6 +340,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
           onToggleExclusion={onToggleExclusion}
           onQueueCleanup={onQueueCleanup}
           onOpenInExplorer={onOpenInExplorer}
+          cleanedPaths={cleanedPaths}
         />
       ) : subTab === "largest" || subTab === "bloat" ? (
         <>
@@ -315,6 +353,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={L("Search file names, extensions, or folder paths...")}
+                aria-label={L("Search file names, extensions, or folder paths...")}
                 className="w-full bg-transparent text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
               />
             </div>
@@ -361,14 +400,16 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
           <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] overflow-hidden">
             {filteredItems.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                {L("No entries match your active filters.")}
+                {tree.id === "empty"
+                  ? L("Scan a drive or folder first to list its largest files.")
+                  : L("No entries match your active filters.")}
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      <th className="py-2.5 pl-4 pr-2 w-8"></th>
+                      <th className="py-2.5 pl-4 pr-2 w-8"><span className="sr-only">{L("Select")}</span></th>
                       <th className="py-2.5 px-2 font-medium">{L("Item & Path")}</th>
                       <th className="py-2.5 px-2 font-medium hidden md:table-cell">{L("Category · Safety")}</th>
                       <th className="py-2.5 px-2 font-medium text-right hidden sm:table-cell">{L("Age")}</th>
@@ -395,6 +436,8 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                             <button
                               type="button"
                               disabled={disabled}
+                              role="checkbox"
+                              aria-checked={checked}
                               onClick={() => togglePath(item.path, disabled)}
                               className="text-slate-500 dark:text-slate-400 hover:text-blue-600 disabled:opacity-30"
                               aria-label={L("Select {name}", { name: item.name })}
@@ -417,7 +460,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                                 <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
                                   {item.name}
                                   {excluded && (
-                                    <span className="ml-1.5 text-[11px] font-normal text-amber-600 dark:text-amber-400">
+                                    <span className="ml-1.5 text-[11px] font-normal text-amber-700 dark:text-amber-400">
                                       {L("· Always Keep")}
                                     </span>
                                   )}
@@ -436,7 +479,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                             </span>
                           </td>
                           <td className="py-1.5 px-2 text-right font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400 hidden sm:table-cell whitespace-nowrap">
-                            {item.ageDays}d
+                            {L("{n}d", { n: formatNumber(item.ageDays) })}
                           </td>
                           <td className="py-1.5 px-2 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
                             {formatBytes(item.size)}
@@ -489,6 +532,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                                 }
                                 className="p-1.5 rounded text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
                                 title={L("Ask AI Cleanup Advisor")}
+                              aria-label={L("Ask AI Cleanup Advisor")}
                               >
                                 <Sparkles className="w-3.5 h-3.5" />
                               </button>
@@ -506,7 +550,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                                 onClick={() => onToggleExclusion(item.path)}
                                 className={`p-1.5 rounded transition-colors ${
                                   excluded
-                                    ? "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40"
+                                    ? "text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40"
                                     : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
                                 }`}
                                 title={excluded ? L("Remove from Always Keep") : L("Protect in Always Keep")}
@@ -555,7 +599,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                   <option value="shortest">{L("Keep Shortest Path")}</option>
                 </select>
               </label>
-              <span className="text-slate-400 hidden sm:inline">
+              <span className="text-slate-500 dark:text-slate-400 hidden sm:inline">
                 {L("Compares the contents of same-size files on this PC, so only true copies are listed.")}
               </span>
             </div>
@@ -581,7 +625,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
               )}
               <button
                 type="button"
-                disabled={duplicatesScanning || source.kind === "import"}
+                disabled={duplicatesScanning}
                 onClick={() => onScanDuplicates(dupMinKb)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 transition-colors"
               >
@@ -598,7 +642,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                   {L("Computing SHA-256 checksums locally...")}
                 </span>
                 <span className="font-mono tabular-nums text-slate-500">
-                  {duplicatesProgress.hashed} / {duplicatesProgress.total}
+                  {formatNumber(duplicatesProgress.hashed)} / {formatNumber(duplicatesProgress.total)}
                 </span>
               </div>
               <div className="h-1.5 w-full rounded bg-slate-200 dark:bg-slate-800 overflow-hidden">
@@ -637,16 +681,16 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                       <span className="font-semibold text-slate-900 dark:text-slate-100">
                         {group.name}
                       </span>
-                      <span className="text-slate-400">·</span>
+                      <span className="text-slate-500 dark:text-slate-400">·</span>
                       <span className="font-mono text-slate-500 dark:text-slate-400">
                         {L("sha256:{hashShort}", { hashShort: group.hashShort })}
                       </span>
-                      <span className="text-slate-400">·</span>
+                      <span className="text-slate-500 dark:text-slate-400">·</span>
                       <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
                         {L("{copyCount} copies × {sizeBytes}", { copyCount: group.copyCount, sizeBytes: formatBytes(group.sizeBytes) })}
                       </span>
                     </div>
-                    <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
+                    <span className="font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
                       {L("Reclaim {reclaimableBytes}", { reclaimableBytes: formatBytes(group.reclaimableBytes) })}
                     </span>
                   </div>
@@ -655,7 +699,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                     {(() => {
                       const keeperPath = pickKeeperPath(group.copies);
                       return group.copies.map((copy) => {
-                      const excluded = isPathExcluded(copy.path, exclusions);
+                      const excluded = isLocked(copy);
                       const checked = !excluded && selectedPaths.has(copy.path);
                       const isKeeper = copy.path === keeperPath;
                       return (
@@ -667,7 +711,10 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                             <button
                               type="button"
                               disabled={excluded}
-                              onClick={() => togglePath(copy.path, excluded)}
+                              onClick={() => toggleCopy(group, copy.path)}
+                              role="checkbox"
+                              aria-checked={checked}
+                              aria-label={L("Select {name}", { name: copy.path })}
                               className="text-slate-500 hover:text-blue-600 disabled:opacity-30"
                             >
                               {checked ? (
@@ -683,8 +730,8 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                               <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                                 {L("Modified {modifiedAt}", { modifiedAt: copy.modifiedAt })}
                                 {isKeeper && (
-                                  <span className="ml-2 font-medium text-emerald-600 dark:text-emerald-400">
-                                    {L("· Recommended to keep (newest)")}
+                                  <span className="ml-2 font-medium text-emerald-700 dark:text-emerald-400">
+                                    {L("· Recommended to keep")}
                                   </span>
                                 )}
                               </div>
@@ -705,6 +752,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                             }
                             className="p-1.5 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 shrink-0"
                             title={L("Ask AI Cleanup Advisor")}
+                              aria-label={L("Ask AI Cleanup Advisor")}
                           >
                             <Sparkles className="w-3.5 h-3.5" />
                           </button>
@@ -728,7 +776,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                   ? L("1 group of copies or versions found")
                   : L("{count} groups of copies or versions found", { count: formatNumber(fuzzyGroups.length) })}
                 {fuzzyReclaimableTotal > 0 && (
-                  <span className="ml-2 font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                  <span className="ml-2 font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                     · {L("{size} reclaimable", { size: formatBytes(fuzzyReclaimableTotal) })}
                   </span>
                 )}
@@ -772,17 +820,17 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                         {group.baseLabel}
                         <span className="font-mono lowercase text-slate-500">{group.ext}</span>
                       </span>
-                      <span className="text-slate-400">·</span>
+                      <span className="text-slate-500 dark:text-slate-400">·</span>
                       <span className="text-slate-500 dark:text-slate-400">{L(group.reason)}</span>
                     </div>
-                    <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
+                    <span className="font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
                       {L("Reclaim {reclaimableBytes}", { reclaimableBytes: formatBytes(group.reclaimableBytes) })}
                     </span>
                   </div>
 
                   <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
                     {group.items.map((item) => {
-                      const excluded = isPathExcluded(item.path, exclusions);
+                      const excluded = item.safety === "protected" || isPathExcluded(item.path, exclusions);
                       const checked = !excluded && selectedPaths.has(item.path);
                       const staged = stagedPaths.has(normPath(item.path));
                       return (
@@ -794,6 +842,8 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                             <button
                               type="button"
                               disabled={excluded}
+                              role="checkbox"
+                              aria-checked={checked}
                               onClick={() => togglePath(item.path, excluded)}
                               className="text-slate-500 hover:text-blue-600 disabled:opacity-30"
                               aria-label={L("Select {name}", { name: item.name })}
@@ -808,7 +858,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                               <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
                                 {item.name}
                                 <span className="ml-2 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                                  [{item.matchTag}]
+                                  [{L(item.matchTag)}]
                                 </span>
                               </div>
                               <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -817,8 +867,8 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                                   {L("· {ageDays}d old", { ageDays: item.ageDays })}
                                 </span>
                                 {item.keepRecommended && (
-                                  <span className="ml-2 font-sans font-medium text-emerald-600 dark:text-emerald-400">
-                                    {L("· Keep (Newest)")}
+                                  <span className="ml-2 font-sans font-medium text-emerald-700 dark:text-emerald-400">
+                                    {L("· Recommended to keep")}
                                   </span>
                                 )}
                               </div>
@@ -839,7 +889,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                                     path: item.path,
                                     sizeBytes: item.sizeBytes,
                                     safety: item.safety,
-                                    reason: `${group.reason} (${item.matchTag})`,
+                                    reason: `${L(group.reason)} (${L(item.matchTag)})`,
                                   })
                                 }
                                 className={`p-1.5 rounded transition-colors ${
@@ -868,6 +918,7 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
                               }
                               className="p-1.5 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40"
                               title={L("Ask AI Cleanup Advisor")}
+                              aria-label={L("Ask AI Cleanup Advisor")}
                             >
                               <Sparkles className="w-3.5 h-3.5" />
                             </button>
@@ -884,34 +935,12 @@ export const ExplorerBloatView: React.FC<ExplorerBloatViewProps> = ({
       )}
 
       {selectedTargets.length > 0 && (
-        <div className="fixed bottom-4 left-4 right-4 lg:left-[276px] z-20 flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-sm shadow-lg">
-          <div className="text-xs">
-            <span className="font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-              {L("{length} items selected", { length: selectedTargets.length })}
-            </span>
-            <span className="mx-2 text-slate-300 dark:text-slate-700">·</span>
-            <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
-              {formatBytes(selectedBytes)}
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSelectedPaths(new Set())}
-              className="px-3 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-            >
-              {t(lang, "clear")}
-            </button>
-            <button
-              type="button"
-              onClick={() => onQueueCleanup(selectedTargets)}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              {t(lang, "reviewAndClean")}
-            </button>
-          </div>
-        </div>
+        <SelectionBar
+          count={selectedTargets.length}
+          bytes={selectedBytes}
+          onClear={() => setSelectedPaths(new Set())}
+          onReview={reviewSelected}
+        />
       )}
     </div>
   );

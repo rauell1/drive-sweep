@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useRef } from "react";
+import React, { useId, useRef } from "react";
+import { useDialog } from "../lib/useDialog";
 
 interface ModalProps {
   title: string;
@@ -10,9 +11,6 @@ interface ModalProps {
   tone?: "default" | "danger";
 }
 
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
 /**
  * An accessible dialog: announced by its title, Tab stays inside it, Escape closes it when it
  * may be dismissed, and focus goes back to whatever opened it.
@@ -20,42 +18,7 @@ const FOCUSABLE =
 export const Modal: React.FC<ModalProps> = ({ title, children, actions, onDismiss, tone = "default" }) => {
   const titleId = useId();
   const boxRef = useRef<HTMLDivElement>(null);
-  const dismissRef = useRef(onDismiss);
-  dismissRef.current = onDismiss;
-
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    const box = boxRef.current;
-    const first = box?.querySelectorAll<HTMLElement>(FOCUSABLE);
-    // Start on the last button (the main action) unless the dialog has a field to fill in.
-    const field = box?.querySelector<HTMLElement>("input, select, textarea");
-    (field || (first && first[first.length - 1]) || box)?.focus();
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && dismissRef.current) {
-        e.preventDefault();
-        dismissRef.current();
-        return;
-      }
-      if (e.key !== "Tab" || !box) return;
-      const items = Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE));
-      if (!items.length) return;
-      const firstItem = items[0];
-      const lastItem = items[items.length - 1];
-      if (e.shiftKey && document.activeElement === firstItem) {
-        e.preventDefault();
-        lastItem.focus();
-      } else if (!e.shiftKey && document.activeElement === lastItem) {
-        e.preventDefault();
-        firstItem.focus();
-      }
-    };
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("keydown", onKey, true);
-      if (opener && document.contains(opener)) opener.focus();
-    };
-  }, []);
+  useDialog(boxRef, onDismiss);
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
@@ -66,14 +29,14 @@ export const Modal: React.FC<ModalProps> = ({ title, children, actions, onDismis
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="relative w-full max-w-lg rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] shadow-xl focus:outline-none"
+        className="relative w-full max-w-lg rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] shadow-xl focus:outline-none max-h-full flex flex-col"
       >
         <div className="px-5 pt-4 pb-2">
           <h2 id={titleId} className="text-base font-semibold text-slate-900 dark:text-slate-100">
             {title}
           </h2>
         </div>
-        <div className="px-5 pb-4 text-sm text-slate-700 dark:text-slate-300 space-y-2">{children}</div>
+        <div className="px-5 pb-4 text-sm text-slate-700 dark:text-slate-300 space-y-2 overflow-y-auto">{children}</div>
         <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap justify-end gap-2">
           {actions}
         </div>
@@ -102,6 +65,8 @@ export const ConfirmDialog: React.FC<{
       <>
         <button
           type="button"
+          // A dangerous action must be chosen on purpose, so Enter alone cancels.
+          data-autofocus={request.tone === "danger" ? "" : undefined}
           onClick={() => onAnswer(false)}
           className="px-3 py-1.5 text-sm font-medium rounded border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200"
         >

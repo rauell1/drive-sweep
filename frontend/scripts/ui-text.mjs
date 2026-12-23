@@ -6,14 +6,14 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const ts = require("typescript");
+const ts = require("typescript-parser");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(here, "..", "src");
 
 // Attributes people read or hear. Anything else (className, id, key, type...) is code.
 const TEXT_ATTRS = new Set(["title", "placeholder", "aria-label", "alt", "label", "aria-description"]);
 // Calls whose string arguments are shown to the user.
-const TEXT_CALLS = new Set(["pushToast", "onMessage", "askConfirm"]);
+const TEXT_CALLS = new Set(["pushToast", "onMessage", "askConfirm", "setError", "setFollowUpError"]);
 // Object keys whose string values are shown to the user.
 const TEXT_KEYS = new Set(["title", "body", "confirmLabel", "label", "subtitle", "description", "detail", "reason", "hint"]);
 // Files with data, not interface text.
@@ -83,7 +83,7 @@ for (const file of walkDir(SRC)) {
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && TEXT_CALLS.has(node.expression.text)) {
       node.arguments.forEach((a, i) => {
-        if (node.expression.text !== "askConfirm" && i === 0) return; // tone
+        if (["pushToast", "onMessage"].includes(node.expression.text) && i === 0) return; // tone
         const check = (e) => {
           if (ts.isConditionalExpression(e)) return check(e.whenTrue), check(e.whenFalse);
           if (ts.isBinaryExpression(e)) return check(e.left), check(e.right);
@@ -92,6 +92,11 @@ for (const file of walkDir(SRC)) {
         };
         check(a);
       });
+    }
+    // Choices written as pairs: ["growing", "Growing"]
+    if (ts.isArrayLiteralExpression(node) && node.elements.length === 2 && node.elements.every(ts.isStringLiteral)) {
+      const label = node.elements[1];
+      if (/^[A-Z][a-z]/.test(label.text)) report(label, label.text);
     }
     if (ts.isPropertyAssignment(node) && TEXT_KEYS.has(node.name.getText()) && !insideL(node.initializer)) {
       const check = (e) => {

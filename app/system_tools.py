@@ -13,16 +13,16 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
+from .proc import run_hidden, sanitized_subprocess_env, system_exe
 from .safety import (
+    entry_is_link,
     find_link_in_path,
     format_bytes,
     get_known_folder_path,
     is_admin,
-    sanitized_subprocess_env,
     secure_work_dir,
 )
 
-_CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _SHERB_NOCONFIRMATION = 0x00000001
 _SHERB_NOPROGRESSUI = 0x00000002
 _SHERB_NOSOUND = 0x00000004
@@ -116,9 +116,8 @@ def open_recycle_bin_folder() -> dict:
         return {"ok": False, "error": "Recycle Bin folder is only available on Windows."}
     try:
         subprocess.Popen(
-            ["explorer.exe", "shell:RecycleBinFolder"],
+            [system_exe("explorer.exe"), "shell:RecycleBinFolder"],
             env=sanitized_subprocess_env(),
-            creationflags=_CREATE_NO_WINDOW,
         )
         return {"ok": True}
     except Exception as exc:
@@ -152,7 +151,7 @@ def find_old_download_installers(
         with os.scandir(target_dir) as it:
             for entry in it:
                 try:
-                    if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                    if entry_is_link(entry) or not entry.is_file(follow_symlinks=False):
                         continue
                     ext = os.path.splitext(entry.name)[1].lower()
                     if ext not in _INSTALLER_EXTS:
@@ -216,16 +215,16 @@ def find_wsl_docker_vhdx(
 ) -> dict:
     """Locate WSL2 and Docker Desktop virtual disk (.vhdx) files for inspection."""
     roots: list[Path] = []
-    local = Path(local_app_data) if local_app_data else Path(os.environ.get("LOCALAPPDATA", ""))
-    pdata = Path(program_data) if program_data else Path(os.environ.get("ProgramData", ""))
+    local = str(local_app_data or os.environ.get("LOCALAPPDATA") or "")
+    pdata = str(program_data or os.environ.get("ProgramData") or "")
 
-    if str(local):
+    if local:
         for sub in ("Docker", "Packages", "wsl"):
-            candidate = local / sub
+            candidate = Path(local) / sub
             if candidate.exists():
                 roots.append(candidate)
-    if str(pdata):
-        candidate = pdata / "DockerDesktop"
+    if pdata:
+        candidate = Path(pdata) / "DockerDesktop"
         if candidate.exists():
             roots.append(candidate)
 
@@ -242,7 +241,7 @@ def find_wsl_docker_vhdx(
                 with os.scandir(current) as it:
                     for entry in it:
                         try:
-                            if entry.is_symlink():
+                            if entry_is_link(entry):
                                 continue
                             if entry.is_dir(follow_symlinks=False):
                                 stack.append((Path(entry.path), depth + 1))
@@ -315,7 +314,7 @@ def find_windows_old_info(system_drive: str | None = None) -> dict:
                     if entries_seen > 4000:
                         break
                     try:
-                        if entry.is_symlink():
+                        if entry_is_link(entry):
                             continue
                         if entry.is_file(follow_symlinks=False):
                             total_bytes += int(entry.stat(follow_symlinks=False).st_size)
@@ -387,13 +386,10 @@ def analyze_winsxs() -> dict:
             "error": "Administrator rights are required to run DISM component store analysis.",
         }
     try:
-        proc = subprocess.run(
-            ["dism.exe", "/Online", "/Cleanup-Image", "/AnalyzeComponentStore"],
-            capture_output=True,
-            text=True,
+        proc = run_hidden(
+            # /English keeps the report readable by the parser on every Windows language.
+            [system_exe("dism.exe"), "/English", "/Online", "/Cleanup-Image", "/AnalyzeComponentStore"],
             timeout=180,
-            env=sanitized_subprocess_env(),
-            creationflags=_CREATE_NO_WINDOW,
         )
         combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
         parsed = parse_dism_analyze_output(combined)
@@ -420,13 +416,9 @@ def run_winsxs_cleanup() -> dict:
             "error": "Administrator rights are required to clean Windows Update components.",
         }
     try:
-        proc = subprocess.run(
-            ["dism.exe", "/Online", "/Cleanup-Image", "/StartComponentCleanup"],
-            capture_output=True,
-            text=True,
-            timeout=600,
-            env=sanitized_subprocess_env(),
-            creationflags=_CREATE_NO_WINDOW,
+        proc = run_hidden(
+            [system_exe("dism.exe"), "/English", "/Online", "/Cleanup-Image", "/StartComponentCleanup"],
+            timeout=1800,
         )
         combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
         return {
@@ -436,7 +428,7 @@ def run_winsxs_cleanup() -> dict:
             "error": "" if proc.returncode == 0 else (proc.stderr or proc.stdout or f"DISM exited with code {proc.returncode}").strip(),
         }
     except subprocess.TimeoutExpired:
-        return {"ok": False, "error": "DISM cleanup timed out after 10 minutes."}
+        return {"ok": False, "error": "DISM cleanup timed out after 30 minutes."}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -458,14 +450,7 @@ def set_hibernation_enabled(enabled: bool, *, system_drive: str | None = None) -
     before_bytes = int(hib_before.get("size_bytes", 0) or 0)
     arg = "on" if enabled else "off"
     try:
-        proc = subprocess.run(
-            ["powercfg.exe", "/hibernate", arg],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=sanitized_subprocess_env(),
-            creationflags=_CREATE_NO_WINDOW,
-        )
+        proc = run_hidden([system_exe("powercfg.exe"), "/hibernate", arg], timeout=30)
     except subprocess.TimeoutExpired:
         return {"ok": False, "status": "error", "error": "powercfg.exe timed out."}
     except Exception as exc:
@@ -501,6 +486,24 @@ def set_hibernation_enabled(enabled: bool, *, system_drive: str | None = None) -
     }
 
 
+def _detach_vdisk(target: Path) -> None:
+    """Best effort: a failed diskpart run can leave the disk attached and locked until a restart."""
+    try:
+        run_hidden(
+            [
+                system_exe("powershell.exe"),
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Dismount-DiskImage -ImagePath $env:DS_VHD_PATH",
+            ],
+            timeout=60,
+            env=sanitized_subprocess_env({"DS_VHD_PATH": str(target)}),
+        )
+    except Exception:
+        pass
+
+
 def compact_virtual_disk(vhdx_path: str) -> dict:
     """Compact a WSL2 or Docker .vhdx/.vhd virtual disk via Optimize-VHD with diskpart fallback."""
     raw = str(vhdx_path or "").strip()
@@ -531,18 +534,10 @@ def compact_virtual_disk(vhdx_path: str) -> dict:
         }
 
     before_bytes = int(target.stat().st_size)
-    clean_env = sanitized_subprocess_env()
 
     # Gracefully stop WSL/Docker Linux backends first so virtual disks are not locked
     try:
-        subprocess.run(
-            ["wsl.exe", "--shutdown"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=clean_env,
-            creationflags=_CREATE_NO_WINDOW,
-        )
+        run_hidden([system_exe("wsl.exe"), "--shutdown"], timeout=30)
     except Exception:
         pass
 
@@ -551,19 +546,16 @@ def compact_virtual_disk(vhdx_path: str) -> dict:
     # so no quote character in a file name (including curly quotes) can change the command.
     ps_env = sanitized_subprocess_env({"DS_VHD_PATH": str(target)})
     try:
-        ps_proc = subprocess.run(
+        ps_proc = run_hidden(
             [
-                "powershell.exe",
+                system_exe("powershell.exe"),
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
                 "Optimize-VHD -LiteralPath $env:DS_VHD_PATH -Mode Full",
             ],
-            capture_output=True,
-            text=True,
             timeout=600,
             env=ps_env,
-            creationflags=_CREATE_NO_WINDOW,
         )
         ps_ok = ps_proc.returncode == 0
         ps_err = (ps_proc.stderr or ps_proc.stdout or "").strip()
@@ -591,28 +583,28 @@ def compact_virtual_disk(vhdx_path: str) -> dict:
                 suffix=".txt",
                 prefix="ds_compact_",
                 delete=False,
-                encoding="utf-8",
+                # diskpart reads scripts in the ANSI code page. A path it cannot express must
+                # fail here instead of naming some other file.
+                encoding="mbcs" if os.name == "nt" else "utf-8",
+                errors="strict",
                 dir=str(secure_work_dir("Scripts")),
             ) as tf:
                 tf.write(script_text)
                 tmp_path = tf.name
 
-            dp_proc = subprocess.run(
-                ["diskpart.exe", "/s", tmp_path],
-                capture_output=True,
-                text=True,
-                timeout=600,
-                env=clean_env,
-                creationflags=_CREATE_NO_WINDOW,
-            )
+            dp_proc = run_hidden([system_exe("diskpart.exe"), "/s", tmp_path], timeout=600)
             if dp_proc.returncode != 0:
+                _detach_vdisk(target)
                 dp_err = (dp_proc.stderr or dp_proc.stdout or ps_err or f"diskpart exited with code {dp_proc.returncode}").strip()
                 return {
                     "ok": False,
                     "status": "error",
                     "error": f"Could not compact {target.name} (close Docker Desktop or any running WSL distro first). Details: {dp_err}",
                 }
+        except UnicodeEncodeError:
+            return {"ok": False, "status": "error", "error": "This virtual disk path contains characters DriveSweep cannot pass safely."}
         except subprocess.TimeoutExpired:
+            _detach_vdisk(target)
             return {"ok": False, "status": "error", "error": "diskpart virtual disk compaction timed out."}
         except Exception as exc:
             return {"ok": False, "status": "error", "error": str(exc)}

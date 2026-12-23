@@ -1,5 +1,5 @@
 import { L } from "../lib/i18n";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -18,10 +18,11 @@ import type {
   FollowUpTurn,
 } from "../types";
 import { formatBytes, isPathExcluded, normPath } from "../lib/format";
+import { useDialog } from "../lib/useDialog";
 import { requestAiAdvice, requestAiFollowUp } from "../lib/api";
 
 interface AiAdvisorDrawerProps {
-  target: AdvisorTarget | null;
+  target: AdvisorTarget;
   aiCache: Record<string, AiAdviceRecord>;
   exclusions: string[];
   onClose: () => void;
@@ -45,8 +46,12 @@ export const AiAdvisorDrawer: React.FC<AiAdvisorDrawerProps> = ({
   const [question, setQuestion] = useState("");
   const [askingFollowUp, setAskingFollowUp] = useState(false);
   const [followUpError, setFollowUpError] = useState<string | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const runRef = useRef(0);
+  useDialog(boxRef, onClose);
 
   const runAnalysis = async (item: AdvisorTarget, bypassCache = false) => {
+    const run = ++runRef.current;
     const key = normPath(item.path);
     if (!bypassCache && aiCache[key]) {
       setAdvice(aiCache[key]);
@@ -60,25 +65,23 @@ export const AiAdvisorDrawer: React.FC<AiAdvisorDrawerProps> = ({
     setFollowUpError(null);
     try {
       const res = await requestAiAdvice(item);
-      setAdvice(res);
       onAdviceCached(item.path, res);
+      if (run === runRef.current) setAdvice(res);
     } catch (err) {
+      if (run !== runRef.current) return;
       setAdvice(null);
-      setError(err instanceof Error ? err.message : "Failed to reach AI Cleanup Advisor.");
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (run === runRef.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (!target) return;
     setQuestion("");
     setFollowUpError(null);
     runAnalysis(target, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target?.path]);
-
-  if (!target) return null;
+  }, [target.path]);
 
   const excluded = isPathExcluded(target.path, exclusions);
   const followUps: FollowUpTurn[] = advice?.followUps || [];
@@ -99,7 +102,7 @@ export const AiAdvisorDrawer: React.FC<AiAdvisorDrawerProps> = ({
       onAdviceCached(target.path, nextRecord);
       setQuestion("");
     } catch (err) {
-      setFollowUpError(err instanceof Error ? err.message : "Failed to send follow-up question.");
+      setFollowUpError(err instanceof Error ? err.message : String(err));
     } finally {
       setAskingFollowUp(false);
     }
@@ -127,8 +130,11 @@ export const AiAdvisorDrawer: React.FC<AiAdvisorDrawerProps> = ({
   const VerdictIcon = verdictStyle.icon;
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/35 backdrop-blur-[1px]">
+    <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/35 backdrop-blur-[1px]" onClick={onClose}>
       <div
+        ref={boxRef}
+        onClick={(e) => e.stopPropagation()}
+        aria-modal="true"
         className="w-full max-w-[440px] h-full bg-white dark:bg-[#111827] border-l border-slate-200 dark:border-slate-800 flex flex-col shadow-2xl"
         role="dialog"
         aria-label={L("AI Cleanup Advisor")}
@@ -148,6 +154,7 @@ export const AiAdvisorDrawer: React.FC<AiAdvisorDrawerProps> = ({
               onClick={() => runAnalysis(target, true)}
               className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
               title={L("Re-analyze with AI")}
+              aria-label={L("Re-analyze with AI")}
             >
               <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
             </button>
@@ -173,7 +180,7 @@ export const AiAdvisorDrawer: React.FC<AiAdvisorDrawerProps> = ({
           <div className="flex flex-wrap items-center gap-x-2 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 pt-0.5">
             <span>{formatBytes(target.sizeBytes)}</span>
             <span>·</span>
-            <span className="uppercase">{target.kind}</span>
+            <span>{target.kind === "dir" ? L("Folder") : L("File")}</span>
             {target.ageDays != null && (
               <>
                 <span>·</span>
@@ -182,14 +189,14 @@ export const AiAdvisorDrawer: React.FC<AiAdvisorDrawerProps> = ({
             )}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">
-            {L("Privacy: only the path, size and age are sent. File contents never leave this PC.")}
+            {L("Privacy: only the path, size, age, category and the names of nearby items are sent. File contents never leave this PC.")}
           </div>
         </div>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {loading ? (
-            <div className="space-y-3 animate-pulse">
+            <div className="space-y-3 animate-pulse" role="status" aria-label={L("Loading...")}>
               <div className="h-14 rounded-md bg-slate-200 dark:bg-slate-800" />
               <div className="h-20 rounded-md bg-slate-100 dark:bg-slate-800/70" />
               <div className="h-20 rounded-md bg-slate-100 dark:bg-slate-800/70" />
@@ -334,6 +341,7 @@ export const AiAdvisorDrawer: React.FC<AiAdvisorDrawerProps> = ({
                     value={question}
                     onChange={(e) => setQuestion(e.target.value)}
                     placeholder={L("Ask about rebuild time, dependencies, or backups...")}
+                    aria-label={L("Follow-up Questions")}
                     className="flex-1 px-2.5 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-500"
                   />
                   <button
