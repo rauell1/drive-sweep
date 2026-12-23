@@ -129,7 +129,7 @@ def test_api_cleanup_passes_saved_exclusions(tmp_path: Path, monkeypatch):
     add_exclusion(str(target))
 
     api = DriveSweepAPI()
-    res = api.execute_cleanup([{"path": str(target), "contents_only": False}], mode="permanent")
+    res = api._execute_cleanup([{"path": str(target), "contents_only": False}], mode="permanent")
 
     assert res["deleted_count"] == 0
     assert (target / "f.txt").exists()
@@ -185,7 +185,6 @@ def test_compact_virtual_disk_never_puts_path_in_command(tmp_path: Path, monkeyp
     monkeypatch.setattr(st.sys, "platform", "win32")
     monkeypatch.setattr(st, "is_admin", lambda: True)
     monkeypatch.setattr(st, "secure_work_dir", lambda _n: tmp_path)
-    monkeypatch.setattr(st, "_CREATE_NO_WINDOW", 0)
     calls: list[tuple[list[str], dict]] = []
 
     class _Proc:
@@ -197,7 +196,7 @@ def test_compact_virtual_disk_never_puts_path_in_command(tmp_path: Path, monkeyp
         calls.append((list(cmd), kwargs.get("env") or {}))
         return _Proc()
 
-    monkeypatch.setattr(st.subprocess, "run", fake_run)
+    monkeypatch.setattr("app.proc.subprocess.run", fake_run)
     res = st.compact_virtual_disk(str(vhdx))
 
     assert res["ok"] is True

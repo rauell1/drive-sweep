@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import app.safety as safety
+from app.proc import sanitized_subprocess_env
 from app.api import DriveSweepAPI
 from app.presets import scan_smart_presets
 from app.safety import (
@@ -182,7 +183,7 @@ def test_api_execute_cleanup_syncs_contents_only_and_logs_history(tmp_path: Path
     while time.monotonic() < deadline and api.get_scan_status()["status"] == "scanning":
         time.sleep(0.05)
 
-    res = api.execute_cleanup([{"path": str(cache_dir), "contents_only": True}], mode="permanent")
+    res = api._execute_cleanup([{"path": str(cache_dir), "contents_only": True}], mode="permanent")
     assert res["deleted_count"] == 1
     assert res["freed_bytes"] == 10
     assert cache_dir.exists()
@@ -248,7 +249,8 @@ def test_risk_classification_theme_and_analytics(tmp_path: Path, monkeypatch):
     assert len(analytics["top_folders"]) == 1
     assert len(analytics["by_category"]) >= 2
     assert len(analytics["by_age"]) == 4
-    assert analytics["risk_summary"]["safe"]["size_bytes"] == 3000
+    assert analytics["risk_summary"]["safe"]["size_bytes"] == 1000
+    assert analytics["risk_summary"]["caution"]["size_bytes"] == 2000
 
 
 @WINDOWS_ONLY
@@ -458,7 +460,7 @@ def test_sanitized_subprocess_env_strips_pyi_markers(tmp_path: Path, monkeypatch
     monkeypatch.setenv("_MEIPASS2", r"C:\temp\_MEI123")
     monkeypatch.setenv("DRIVESWEEP_KEEP_ENV", "yes")
 
-    clean = safety.sanitized_subprocess_env({"EXTRA_KEY": "1"})
+    clean = sanitized_subprocess_env({"EXTRA_KEY": "1"})
     assert clean.get("DRIVESWEEP_KEEP_ENV") == "yes"
     assert clean.get("EXTRA_KEY") == "1"
     for bad_key in (
@@ -542,6 +544,7 @@ def test_async_cleanup_progress_and_cancel(tmp_path: Path, monkeypatch):
             {"path": str(f2), "contents_only": False},
         ],
         mode="permanent",
+        confirmed=True,
     )
     deadline = time.time() + 5.0
     st = api.get_cleanup_status()
@@ -572,7 +575,8 @@ def test_async_cleanup_progress_and_cancel(tmp_path: Path, monkeypatch):
     assert rb_res["history_count"] >= 2
 
     monkeypatch.setattr(api_mod, "run_winsxs_cleanup", lambda: {"ok": True})
-    wx_res = api.run_winsxs_cleanup()
+    assert api.run_winsxs_cleanup()["ok"] is False, "needs confirmation"
+    wx_res = api.run_winsxs_cleanup(True)
     assert wx_res["ok"] is True
     assert wx_res["history_count"] >= 3
     actions = [h.get("action") for h in api.get_history(10)]

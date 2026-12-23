@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import threading
+import time
 from collections import defaultdict
 from typing import Callable
 
@@ -12,7 +13,7 @@ from app.safety import classify_path_risk, format_bytes, is_os_protected_path, t
 from app.storage import get_exclusions, is_path_excluded
 
 _PARTIAL_CHUNK = 8192
-_STREAM_CHUNK = 131072
+_STREAM_CHUNK = 1024 * 1024
 
 
 def _partial_digest(os_path: str, file_size: int) -> str | None:
@@ -30,13 +31,19 @@ def _partial_digest(os_path: str, file_size: int) -> str | None:
         return None
 
 
-def _full_sha256(os_path: str, cancel_event: threading.Event | None = None) -> str | None:
-    """Stream full file contents to compute SHA-256."""
+def _full_sha256(
+    os_path: str,
+    cancel_event: threading.Event | None = None,
+    deadline: float | None = None,
+) -> str | None:
+    """Stream full file contents to compute SHA-256. None when cancelled, unreadable or too slow."""
     hasher = hashlib.sha256()
     try:
         with open(os_path, "rb") as fh:
             while True:
                 if cancel_event is not None and cancel_event.is_set():
+                    return None
+                if deadline is not None and time.monotonic() > deadline:
                     return None
                 chunk = fh.read(_STREAM_CHUNK)
                 if not chunk:
@@ -45,6 +52,23 @@ def _full_sha256(os_path: str, cancel_event: threading.Event | None = None) -> s
         return hasher.hexdigest()
     except OSError:
         return None
+
+
+def drop_hard_links(copies: list[tuple[str, str, float]]) -> list[tuple[str, str, float]]:
+    """Keep one name per file on disk. Hard links share their data, so deleting one frees nothing."""
+    seen: set[tuple[int, int]] = set()
+    out: list[tuple[str, str, float]] = []
+    for copy in copies:
+        try:
+            st = os.stat(to_os_path(copy[0]), follow_symlinks=False)
+        except OSError:
+            continue
+        if st.st_ino and st.st_nlink > 1:
+            if (st.st_dev, st.st_ino) in seen:
+                continue
+            seen.add((st.st_dev, st.st_ino))
+        out.append(copy)
+    return out
 
 
 def find_duplicates(
@@ -99,7 +123,7 @@ def find_duplicates(
 
     exact_buckets: dict[tuple[int, str], list[tuple[str, str, float]]] = defaultdict(list)
     for fsize, items in hash_candidates:
-        for fpath, fname, fmtime in items:
+        for fpath, fname, fmtime in drop_hard_links(items):
             if cancel_event is not None and cancel_event.is_set():
                 return {"cancelled": True, "groups": [], "total_groups": 0, "reclaimable_bytes": 0, "reclaimable_human": "0 B"}
             hashed_count += 1

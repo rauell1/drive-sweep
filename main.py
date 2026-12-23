@@ -6,6 +6,10 @@ import os
 import sys
 from pathlib import Path
 
+# Windows looks in the current folder before System32 when a program is started by bare name.
+# Turn that off for this process and everything it starts, before any other import runs.
+os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
+
 import webview
 
 from app.api import DriveSweepAPI
@@ -61,6 +65,59 @@ def get_icon_path() -> str | None:
         if candidate.exists():
             return str(candidate)
     return None
+
+
+WINDOW_TITLE = "DriveSweep - PC Storage & Drive Cleaner"
+MIN_WINDOW = (760, 540)
+WEBVIEW2_URL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+
+
+def initial_window_size() -> tuple[int, int]:
+    """The usual 1240 x 840, or less when the screen (minus the taskbar) is smaller."""
+    width, height = 1240, 840
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            area = wintypes.RECT()
+            # SPI_GETWORKAREA. This runs before the process is DPI aware, so the result is in
+            # the same scaled units pywebview uses for window sizes.
+            if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(area), 0):
+                width = min(width, area.right - area.left)
+                height = min(height, area.bottom - area.top)
+        except Exception:
+            pass
+    return max(640, width), max(480, height)
+
+
+def webview2_missing() -> bool:
+    """True when the WebView2 Runtime is absent and Windows would open an unusable old browser."""
+    if sys.platform != "win32":
+        return False
+    try:
+        from webview.platforms.winforms import is_chromium
+
+        return not is_chromium
+    except Exception:
+        # A broken backend is reported by webview.start itself, with a full error in the log.
+        return False
+
+
+def show_webview2_help() -> None:
+    """Explain the missing runtime in a native box and offer to open Microsoft's download page."""
+    import ctypes
+    import webbrowser
+
+    from app.phrases import phrase
+
+    text = phrase(
+        "DriveSweep needs the Microsoft Edge WebView2 Runtime to show its window. "
+        "Open Microsoft's download page now?"
+    )
+    # MB_YESNO | MB_ICONWARNING; IDYES is 6
+    if ctypes.windll.user32.MessageBoxW(None, text, "DriveSweep", 0x4 | 0x30) == 6:
+        webbrowser.open(WEBVIEW2_URL)
 
 
 def run_low_disk_check_cli() -> int:
@@ -120,6 +177,7 @@ def run_self_test(output_path: str) -> int:
 
     check("ui_index", lambda: Path(get_ui_index_path()).is_file())
     check("ui_app_js", lambda: (Path(get_ui_index_path()).parent / "app.js").is_file())
+    check("ui_chunks", lambda: any((Path(get_ui_index_path()).parent / "chunks").glob("*.js")))
     check("icon", lambda: get_icon_path() is not None)
     check("imports", lambda: all(
         __import__(m) for m in (
@@ -150,16 +208,25 @@ def main() -> None:
         raise SystemExit(run_low_disk_check_cli())
     if not ensure_admin_or_relaunch():
         return
+    width, height = initial_window_size()
+    if webview2_missing():
+        get_logger().error("The WebView2 Runtime is not installed")
+        show_webview2_help()
+        return
     cleanup_stale_updates()
+    dark = load_settings().get("theme") == "dark"
     api = DriveSweepAPI()
     window = webview.create_window(
-        title="DriveSweep - PC Storage & Drive Cleaner",
+        title=WINDOW_TITLE,
         url=get_ui_index_path(),
         js_api=api,
-        width=1240,
-        height=840,
-        min_size=(960, 640),
-        background_color="#0f1419",
+        width=width,
+        height=height,
+        min_size=(min(MIN_WINDOW[0], width), min(MIN_WINDOW[1], height)),
+        # Matches the page background, so opening does not flash the other theme.
+        background_color="#0B1120" if dark else "#f8fafc",
+        text_select=True,
+        zoomable=True,
     )
     api.set_window(window)
 

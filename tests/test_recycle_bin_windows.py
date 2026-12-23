@@ -11,7 +11,7 @@ import os
 import sys
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -88,7 +88,7 @@ def test_real_cleanup_then_undo_through_the_api(tmp_path: Path, monkeypatch):
     folder, contents = _make_folder(tmp_path, files=60)  # more than one Recycle Bin batch
     try:
         api = DriveSweepAPI()
-        res = api.execute_cleanup([{"path": str(folder), "contents_only": True}], mode="recycle")
+        res = api._execute_cleanup([{"path": str(folder), "contents_only": True}], mode="recycle")
         assert res["deleted_count"] == 1 and not res["failed"], res
         assert folder.exists() and not any(folder.iterdir())
 

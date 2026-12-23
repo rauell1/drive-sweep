@@ -36,8 +36,8 @@ from app.safety import (
     is_os_protected_path,
     relaunch_as_admin,
     run_docker_builder_prune,
-    sanitized_subprocess_env,
 )
+from app.proc import sanitized_subprocess_env, system_exe
 from app.recycle_restore import find_cleanup_items, list_recycled, restore_items
 from app.auto_clean import is_enabled as auto_clean_enabled
 from app.auto_clean import set_enabled as set_auto_clean
@@ -55,13 +55,14 @@ from app.storage import (
     add_custom_preset,
     add_exclusion,
     append_history,
+    clamp_int,
     clear_history,
     get_app_data_dir,
     get_custom_presets,
     get_exclusions,
     get_history,
     get_lifetime_stats,
-    get_theme,
+    is_path_excluded,
     load_settings,
     remove_custom_preset,
     remove_exclusion,
@@ -97,6 +98,24 @@ from app.updater import (
 )
 
 
+def _number(value: object, fallback: float, low: float = 0.0, high: float = 1e9) -> float:
+    """A number from the page, or the fallback for anything that is not one."""
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return fallback
+    return max(low, min(high, number)) if number == number else fallback
+
+
+def _clean_targets(targets: object) -> list[dict]:
+    """Only well formed cleanup targets, whatever the page sent."""
+    out: list[dict] = []
+    for item in targets if isinstance(targets, list) else []:
+        if isinstance(item, dict) and isinstance(item.get("path"), str) and item["path"].strip():
+            out.append({"path": item["path"], "contents_only": item.get("contents_only") is True})
+    return out
+
+
 def _undo_supported() -> bool:
     """Undo reads the Windows Recycle Bin, so it exists only on Windows."""
     return os.name == "nt"
@@ -107,8 +126,10 @@ class DriveSweepAPI:
 
     def __init__(self) -> None:
         setup_logging()
-        self.scanner = DriveScanner()
-        self.bloat_scanner = AllDrivesBloatScanner()
+        # pywebview offers every public attribute, and everything reachable through it, to the
+        # page. Only the methods of this class are meant for it, so all state starts with _.
+        self._scanner = DriveScanner()
+        self._bloat_scanner = AllDrivesBloatScanner()
         self._window: webview.Window | None = None
         self._cleanup_lock = threading.Lock()
         self._cleanup_cancel = threading.Event()
@@ -222,17 +243,6 @@ class DriveSweepAPI:
         t_watchdog.daemon = True
         t_watchdog.start()
 
-    def download_and_apply_update(self, asset_url: str, asset_name: str, sha256_url: str) -> dict:
-        dl = download_and_verify_update(asset_url, asset_name, sha256_url)
-        if not dl.get("ok"):
-            return dl
-        launch = launch_downloaded_update(dl["file_path"], expected_sha256=dl.get("sha256", ""))
-        if not launch.get("ok"):
-            return launch
-        if launch.get("should_exit"):
-            self._schedule_clean_exit(0.1)
-        return {**launch, "sha256": dl.get("sha256", "")}
-
     def start_update_install(
         self,
         asset_url: str,
@@ -243,7 +253,7 @@ class DriveSweepAPI:
         with self._update_lock:
             if self._update_state["status"] in ("downloading", "verifying", "launching"):
                 return dict(self._update_state)
-            total = max(0, int(expected_size or 0))
+            total = clamp_int(expected_size, 0, 1 << 40, 0)
             self._update_state = {
                 "status": "downloading",
                 "stage": "checksum",
@@ -276,7 +286,7 @@ class DriveSweepAPI:
                     asset_name,
                     sha256_url,
                     progress_cb=on_progress,
-                    expected_size=expected_size,
+                    expected_size=total,
                 )
                 if not dl.get("ok"):
                     with self._update_lock:
@@ -315,6 +325,7 @@ class DriveSweepAPI:
                 if launch.get("should_exit"):
                     self._schedule_clean_exit(0.1)
             except Exception as exc:
+                get_logger().exception("Update failed")
                 with self._update_lock:
                     self._update_state["status"] = "error"
                     self._update_state["stage"] = "error"
@@ -350,7 +361,7 @@ class DriveSweepAPI:
         return remove_exclusion(raw_path)
 
     def get_history(self, limit: int = 50) -> list[dict]:
-        return get_history(limit=limit)
+        return get_history(limit=clamp_int(limit, 1, 1000, 50))
 
     def clear_history(self) -> list[dict]:
         clear_history()
@@ -362,24 +373,28 @@ class DriveSweepAPI:
     def scan_large_spaces(self, min_file_mb: float = 25.0, min_folder_mb: float = 100.0) -> dict:
         return scan_large_spaces(
             exclusions=get_exclusions(),
-            min_file_mb=float(min_file_mb or 25.0),
-            min_folder_mb=float(min_folder_mb or 100.0),
+            min_file_mb=_number(min_file_mb, 25.0),
+            min_folder_mb=_number(min_folder_mb, 100.0),
         )
 
     def start_drive_scan(self, root_path: str, force: bool = False) -> dict:
-        return self.scanner.start_scan(root_path, force=bool(force))
+        try:
+            return self._scanner.start_scan(str(root_path or ""), force=bool(force))
+        except OSError as exc:
+            # A drive can be unplugged between listing it and scanning it.
+            return {"status": "error", "error": str(exc)}
 
     def get_scan_status(self) -> dict:
-        return self.scanner.get_status()
+        return self._scanner.get_status()
 
     def cancel_drive_scan(self) -> dict:
-        self.scanner.cancel_scan()
-        return self.scanner.get_status()
+        self._scanner.cancel_scan()
+        return self._scanner.get_status()
 
     def pick_folder(self) -> str | None:
         if not self._window:
             return None
-        result = self._window.create_file_dialog(webview.FOLDER_DIALOG)
+        result = self._window.create_file_dialog(webview.FileDialog.FOLDER)
         if result and len(result) > 0:
             return result[0]
         return None
@@ -392,12 +407,12 @@ class DriveSweepAPI:
         offset: int = 0,
         limit: int = 250,
     ) -> dict:
-        return self.scanner.browse_folder(
+        return self._scanner.browse_folder(
             folder_path,
             sort_by=sort_by,
-            query=query,
-            offset=offset,
-            limit=limit,
+            query=str(query or ""),
+            offset=clamp_int(offset, 0, 10**9, 0),
+            limit=clamp_int(limit, 1, 2000, 250),
         )
 
     def search_all_files(
@@ -411,28 +426,48 @@ class DriveSweepAPI:
         limit: int = 200,
         category: str = "",
     ) -> dict:
-        return self.scanner.search_all_files(
-            query=query,
-            min_size_mb=float(min_size_mb or 0),
-            min_age_days=int(min_age_days or 0),
-            ext=ext,
+        return self._scanner.search_all_files(
+            query=str(query or ""),
+            min_size_mb=_number(min_size_mb, 0.0),
+            min_age_days=clamp_int(min_age_days, 0, 36500, 0),
+            ext=str(ext or ""),
             sort_by=sort_by,
-            offset=offset,
-            limit=limit,
+            offset=clamp_int(offset, 0, 10**9, 0),
+            limit=clamp_int(limit, 1, 2000, 200),
             category=str(category or ""),
         )
 
-    def get_largest_files(self, limit: int = 200) -> list[dict]:
-        return self.scanner.get_largest_files(limit=limit)
-
     def get_largest_folders(self, limit: int = 200, min_size_mb: float = 50.0) -> list[dict]:
-        return self.scanner.get_largest_folders(limit=limit, min_size_mb=float(min_size_mb or 50.0))
+        return self._scanner.get_largest_folders(limit=clamp_int(limit, 1, 2000, 200), min_size_mb=_number(min_size_mb, 50.0))
 
     def get_dev_artifacts(self, limit: int = 200, min_age_days: int = 0) -> list[dict]:
-        return self.scanner.get_dev_artifacts(limit=limit, min_age_days=int(min_age_days or 0))
+        return self._scanner.get_dev_artifacts(limit=clamp_int(limit, 1, 2000, 200), min_age_days=clamp_int(min_age_days, 0, 36500, 0))
 
     def get_drive_analytics(self, folder_path: str | None = None) -> dict:
-        return self.scanner.get_analytics(folder_path=folder_path)
+        return self._scanner.get_analytics(folder_path=folder_path)
+
+    def _log_action(self, action: str, mode: str, result: dict, items: list[str], count: int = 1) -> dict:
+        """Add a finished system action to the Cleanup Log and return the result with fresh totals."""
+        try:
+            append_history({
+                "action": action,
+                "mode": mode,
+                "freed_bytes": int(result.get("freed_bytes", 0) or 0),
+                "freed_human": str(result.get("freed_human", "0 B")),
+                "deleted_count": count,
+                "items": items,
+            })
+            get_logger().info("%s: %s freed", action, result.get("freed_human", "0 B"))
+        except Exception:
+            get_logger().exception("Failed to add %s to the Cleanup Log", action)
+        return result
+
+    @staticmethod
+    def _with_totals(result: dict) -> dict:
+        result["history_count"] = len(get_history(limit=200))
+        result["lifetime_stats"] = get_lifetime_stats()
+        result["drives_after"] = list_drives()
+        return result
 
     def _finalize_cleanup(
         self,
@@ -450,7 +485,7 @@ class DriveSweepAPI:
         deleted_full_paths = [
             d["path"]
             for d in result.deleted
-            if os.path.normcase(os.path.normpath(d["path"])) not in contents_only_paths
+            if os.path.normcase(os.path.normpath(d["path"])) not in contents_only_paths and not d.get("partial")
         ]
         cleared_contents_paths = [
             d["path"]
@@ -459,7 +494,7 @@ class DriveSweepAPI:
         ]
         if deleted_full_paths or cleared_contents_paths:
             try:
-                self.scanner.remove_deleted_paths(deleted_full_paths, cleared_contents_paths)
+                self._scanner.remove_deleted_paths(deleted_full_paths, cleared_contents_paths)
             except Exception:
                 get_logger().exception("Failed to prune deleted paths from scanner index")
 
@@ -505,14 +540,17 @@ class DriveSweepAPI:
             "docker_result": docker_result,
             "drives_after": drives_after,
             "drives_before": drives_before,
+            "history_count": len(get_history(limit=200)),
+            "lifetime_stats": get_lifetime_stats(),
         }
 
-    def execute_cleanup(
+    def _execute_cleanup(
         self,
         targets: list[dict],
         mode: str = "recycle",
         include_docker_prune: bool = False,
     ) -> dict:
+        """The cleanup without a worker thread. Used by the tests, not offered to the page."""
         drives_before = {d["path"]: d["free_bytes"] for d in list_drives()}
         started_at = datetime.now(timezone.utc).isoformat()
         result = delete_targets(targets, mode=mode, exclusions=get_exclusions())
@@ -524,7 +562,19 @@ class DriveSweepAPI:
         targets: list[dict],
         mode: str = "recycle",
         include_docker_prune: bool = False,
+        confirmed: bool = False,
     ) -> dict:
+        if mode not in ("recycle", "permanent"):
+            return {"status": "error", "error": f"Unknown delete mode: {mode}"}
+        if mode == "permanent" and confirmed is not True:
+            return {"status": "error", "error": "Deleting files permanently needs your confirmation first."}
+        targets = _clean_targets(targets)
+        include_docker_prune = include_docker_prune is True
+        if include_docker_prune and confirmed is not True:
+            # Docker deletes its cache itself, so nothing can be brought back.
+            return {"status": "error", "error": "This needs your confirmation first."}
+        if not targets and not include_docker_prune:
+            return {"status": "error", "error": "Nothing is selected, so there is nothing to clean."}
         with self._cleanup_lock:
             if self._cleanup_state["status"] == "running":
                 return dict(self._cleanup_state)
@@ -599,7 +649,7 @@ class DriveSweepAPI:
         try:
             if os.name == "nt":
                 if p.is_file():
-                    subprocess.Popen(["explorer", "/select,", str(p)], env=sanitized_subprocess_env())
+                    subprocess.Popen([system_exe("explorer.exe"), "/select,", str(p)], env=sanitized_subprocess_env())
                 else:
                     os.startfile(str(p))  # type: ignore[attr-defined]
             elif sys.platform == "darwin":
@@ -615,24 +665,21 @@ class DriveSweepAPI:
             return {"ok": False, "error": str(exc)}
 
     def get_treemap_data(self, folder_path: str | None = None) -> dict:
-        return self.scanner.get_treemap_data(folder_path=folder_path)
+        return self._scanner.get_treemap_data(folder_path=folder_path)
 
     def _pick_save_path(self, default_name: str, norm_fmt: str) -> str | None:
         """Ask where to save a report. Returns None if the user cancelled, or a default path in
         Documents when no window is available (tests, self-test)."""
         if self._window is not None:
-            try:
-                file_types = ("JSON Report (*.json)",) if norm_fmt == "json" else ("CSV Spreadsheet (*.csv)",)
-                picked = self._window.create_file_dialog(
-                    webview.SAVE_DIALOG,
-                    save_filename=default_name,
-                    file_types=file_types,
-                )
-                if not picked:
-                    return None
-                return picked[0] if isinstance(picked, (list, tuple)) else str(picked)
-            except Exception:
-                pass
+            file_types = ("JSON Report (*.json)",) if norm_fmt == "json" else ("CSV Spreadsheet (*.csv)",)
+            picked = self._window.create_file_dialog(
+                webview.FileDialog.SAVE,
+                save_filename=default_name,
+                file_types=file_types,
+            )
+            if not picked:
+                return None
+            return picked[0] if isinstance(picked, (list, tuple)) else str(picked)
         docs = Path.home() / "Documents"
         base_dir = docs if docs.exists() else get_app_data_dir()
         return str(base_dir / default_name)
@@ -643,7 +690,10 @@ class DriveSweepAPI:
         output_path = self._pick_save_path(f"DriveSweep-Report-{ts}.{norm_fmt}", norm_fmt)
         if output_path is None:
             return {"ok": False, "cancelled": True}
-        return self.scanner.export_scan_report(output_path, fmt=norm_fmt)
+        try:
+            return self._scanner.export_scan_report(output_path, fmt=norm_fmt)
+        except OSError as exc:
+            return {"ok": False, "error": f"Could not save the report: {exc.strerror or exc}"}
 
     def export_cleanup_preview(self, items: list, mode: str = "recycle", fmt: str = "csv") -> dict:
         """Save the current selection as a list, without deleting anything."""
@@ -660,7 +710,7 @@ class DriveSweepAPI:
             return {"ok": False, "error": f"Could not save the preview: {exc.strerror or exc}"}
 
     def start_duplicate_scan(self, min_size_kb: int = 100) -> dict:
-        nodes = self.scanner.get_nodes_snapshot()
+        nodes = self._scanner.get_nodes_snapshot()
         if not nodes:
             return {"status": "error", "error": "Scan a drive or folder first before finding duplicates."}
 
@@ -677,7 +727,7 @@ class DriveSweepAPI:
                 "error": None,
             }
 
-        min_bytes = max(1024, int(min_size_kb) * 1024)
+        min_bytes = clamp_int(min_size_kb, 1, 1 << 30, 100) * 1024
         exclusions = get_exclusions()
 
         def _dup_worker() -> None:
@@ -717,7 +767,7 @@ class DriveSweepAPI:
         return self.get_duplicate_status()
 
     def inspect_system_space(self, max_age_days: int = 30) -> dict:
-        return inspect_system_space(max_installer_age_days=int(max_age_days or 30))
+        return inspect_system_space(max_installer_age_days=clamp_int(max_age_days, 1, 3650, 30))
 
     @staticmethod
     def _undo_block_reason(record: dict, undone: set, latest: bool) -> str:
@@ -837,10 +887,7 @@ class DriveSweepAPI:
                 get_logger().info("Undo Cleanup: %d items restored (%s)", res["restored_count"], res["restored_human"])
             except Exception:
                 get_logger().exception("Failed to log undo")
-        res["history_count"] = len(get_history(limit=200))
-        res["lifetime_stats"] = get_lifetime_stats()
-        res["drives_after"] = list_drives()
-        return res
+        return self._with_totals(res)
 
     def get_recycle_bin_info(self, drive_root: str | None = None) -> dict:
         """Current Recycle Bin size and item count, shown in the confirmation before emptying it."""
@@ -853,27 +900,9 @@ class DriveSweepAPI:
             return {"ok": False, "error": "Emptying the Recycle Bin needs your confirmation first."}
         res = empty_recycle_bin(root_path=drive_root)
         if res.get("ok") and not res.get("already_empty"):
-            try:
-                append_history({
-                    "action": "Empty Recycle Bin",
-                    "mode": "permanent",
-                    "freed_bytes": int(res.get("freed_bytes", 0) or 0),
-                    "freed_human": str(res.get("freed_human", "0 B")),
-                    "deleted_count": max(1, int(res.get("items_removed", 0) or 0)),
-                    "failed_count": 0,
-                    "items": [drive_root or "Windows Recycle Bin"],
-                    "failed": [],
-                })
-                get_logger().info(
-                    "Empty Recycle Bin: %s freed (%d items)",
-                    res.get("freed_human", "0 B"),
-                    int(res.get("items_removed", 0) or 0),
-                )
-            except Exception:
-                get_logger().exception("Failed to log Recycle Bin cleanup history")
-        res["history_count"] = len(get_history(limit=200))
-        res["drives_after"] = list_drives()
-        return res
+            removed = max(1, int(res.get("items_removed", 0) or 0))
+            self._log_action("Empty Recycle Bin", "permanent", res, [drive_root or "Windows Recycle Bin"], removed)
+        return self._with_totals(res)
 
     def open_recycle_bin(self) -> dict:
         return open_recycle_bin_folder()
@@ -881,68 +910,33 @@ class DriveSweepAPI:
     def analyze_winsxs(self) -> dict:
         return analyze_winsxs()
 
-    def run_winsxs_cleanup(self) -> dict:
+    def run_winsxs_cleanup(self, confirmed: bool = False) -> dict:
+        if confirmed is not True:
+            return {"ok": False, "error": "This needs your confirmation first."}
         res = run_winsxs_cleanup()
         if res.get("ok"):
-            try:
-                append_history({
-                    "action": "WinSxS Cleanup (DISM)",
-                    "mode": "permanent",
-                    "freed_bytes": 0,
-                    "freed_human": "System Store",
-                    "deleted_count": 1,
-                    "failed_count": 0,
-                    "items": ["WinSxS Component Store (DISM /StartComponentCleanup)"],
-                    "failed": [],
-                })
-                get_logger().info("WinSxS DISM component cleanup completed")
-            except Exception:
-                get_logger().exception("Failed to log WinSxS cleanup history")
-        res["history_count"] = len(get_history(limit=200))
-        res["drives_after"] = list_drives()
-        return res
+            items = ["WinSxS Component Store (DISM /StartComponentCleanup)"]
+            self._log_action("WinSxS Cleanup (DISM)", "permanent", {**res, "freed_human": "System Store"}, items)
+        return self._with_totals(res)
 
-    def set_hibernation_enabled(self, enabled: bool = False) -> dict:
+    def set_hibernation_enabled(self, enabled: bool = False, confirmed: bool = False) -> dict:
+        # Turning it back on only creates a file again, so just turning it off is confirmed.
+        if not enabled and confirmed is not True:
+            return {"ok": False, "error": "This needs your confirmation first."}
         res = set_hibernation_enabled(bool(enabled))
-        if res.get("ok") and not bool(enabled) and int(res.get("freed_bytes", 0) or 0) > 0:
-            try:
-                append_history({
-                    "action": "Hibernation Disabled",
-                    "mode": "system",
-                    "freed_bytes": int(res.get("freed_bytes", 0) or 0),
-                    "freed_human": str(res.get("freed_human", "0 B")),
-                    "deleted_count": 1,
-                    "failed_count": 0,
-                    "items": [str((res.get("hibernation") or {}).get("path") or "hiberfil.sys")],
-                    "failed": [],
-                })
-                get_logger().info("Hibernation disabled: %s freed", res.get("freed_human", "0 B"))
-            except Exception:
-                get_logger().exception("Failed to log hibernation toggle history")
-        res["history_count"] = len(get_history(limit=200))
-        res["drives_after"] = list_drives()
-        return res
+        if res.get("ok") and not enabled and int(res.get("freed_bytes", 0) or 0) > 0:
+            path = str((res.get("hibernation") or {}).get("path") or "hiberfil.sys")
+            self._log_action("Hibernation Disabled", "system", res, [path])
+        return self._with_totals(res)
 
-    def compact_virtual_disk(self, vhdx_path: str) -> dict:
+    def compact_virtual_disk(self, vhdx_path: str, confirmed: bool = False) -> dict:
+        # Shuts down WSL and every container running in it.
+        if confirmed is not True:
+            return {"ok": False, "error": "This needs your confirmation first."}
         res = compact_virtual_disk(vhdx_path)
         if res.get("ok") and int(res.get("freed_bytes", 0) or 0) > 0:
-            try:
-                append_history({
-                    "action": "Virtual Disk Shrink",
-                    "mode": "system",
-                    "freed_bytes": int(res.get("freed_bytes", 0) or 0),
-                    "freed_human": str(res.get("freed_human", "0 B")),
-                    "deleted_count": 1,
-                    "failed_count": 0,
-                    "items": [str(res.get("path") or vhdx_path)],
-                    "failed": [],
-                })
-                get_logger().info("Virtual disk compacted (%s): %s freed", res.get("method", "unknown"), res.get("freed_human", "0 B"))
-            except Exception:
-                get_logger().exception("Failed to log virtual disk compaction history")
-        res["history_count"] = len(get_history(limit=200))
-        res["drives_after"] = list_drives()
-        return res
+            self._log_action("Virtual Disk Shrink", "system", res, [str(res.get("path") or vhdx_path)])
+        return self._with_totals(res)
 
     def get_custom_presets(self) -> list[dict]:
         return get_custom_presets()
@@ -956,7 +950,7 @@ class DriveSweepAPI:
         target_path = str(raw_path or "").strip()
         if not target_path and self._window is not None:
             try:
-                picked = self._window.create_file_dialog(webview.FOLDER_DIALOG)
+                picked = self._window.create_file_dialog(webview.FileDialog.FOLDER)
                 if not picked:
                     return {"ok": False, "cancelled": True}
                 target_path = picked[0] if isinstance(picked, (list, tuple)) else str(picked)
@@ -1008,7 +1002,7 @@ class DriveSweepAPI:
         settings = set_reminder_settings(
             enabled=bool(enabled) and task_ok,
             frequency=frequency,
-            threshold_pct=int(threshold_pct),
+            threshold_pct=clamp_int(threshold_pct, 5, 50, 15),
         )
         settings = set_auto_clean(auto_clean and task_ok)
         return {
@@ -1043,7 +1037,7 @@ class DriveSweepAPI:
             "python": platform.python_version(),
             "is_admin": is_admin(),
             "install_kind": detect_install_kind(),
-            "scan_engine": self.scanner.scan_engine,
+            "scan_engine": self._scanner.scan_engine,
             "data_dir": str(get_app_data_dir()),
             "log_path": str(get_log_path()),
             "log_tail": read_recent_logs(max_lines=100),
@@ -1061,19 +1055,19 @@ class DriveSweepAPI:
         background: bool = False,
     ) -> dict:
         # background=True: a refresh the user did not ask for, run at low disk and CPU priority.
-        return self.bloat_scanner.start_scan(
+        return self._bloat_scanner.start_scan(
             include_duplicates=bool(include_duplicates),
-            min_installer_mb=float(min_installer_mb or 1.0),
-            min_dev_mb=float(min_dev_mb or 1.0),
-            min_dup_mb=float(min_dup_mb or 1.0),
+            min_installer_mb=_number(min_installer_mb, 1.0),
+            min_dev_mb=_number(min_dev_mb, 1.0),
+            min_dup_mb=_number(min_dup_mb, 1.0),
             background=background is True,
         )
 
     def get_bloat_status(self) -> dict:
-        return self.bloat_scanner.get_status()
+        return self._bloat_scanner.get_status()
 
     def cancel_bloat_scan(self) -> dict:
-        return self.bloat_scanner.cancel_scan()
+        return self._bloat_scanner.cancel_scan()
 
     def get_memory_status(self) -> dict:
         return get_memory_status()
@@ -1096,43 +1090,38 @@ class DriveSweepAPI:
         max_depth: int = 4,
         max_children: int = 80,
     ) -> dict:
-        return self.scanner.get_storage_tree(
+        return self._scanner.get_storage_tree(
             folder_path=folder_path,
-            max_depth=max(1, min(6, int(max_depth or 4))),
-            max_children=max(10, min(200, int(max_children or 80))),
+            max_depth=clamp_int(max_depth, 1, 6, 4),
+            max_children=clamp_int(max_children, 10, 200, 80),
         )
 
     def get_explorer_items(self, file_limit: int = 1000, folder_limit: int = 400) -> dict:
-        return self.scanner.get_explorer_items(
-            file_limit=max(10, min(5000, int(file_limit or 1000))),
-            folder_limit=max(10, min(2000, int(folder_limit or 400))),
+        return self._scanner.get_explorer_items(
+            file_limit=clamp_int(file_limit, 10, 5000, 1000),
+            folder_limit=clamp_int(folder_limit, 10, 2000, 400),
         )
 
     def get_dev_projects(self, limit: int = 200) -> list[dict]:
-        return self.scanner.get_dev_projects(limit=max(1, min(500, int(limit or 200))))
+        return self._scanner.get_dev_projects(limit=clamp_int(limit, 1, 500, 200))
 
     def get_fuzzy_duplicates(self, min_size_mb: float = 1.0, limit: int = 120) -> list[dict]:
         exclusions = get_exclusions()
-        excl_norms = [os.path.normcase(os.path.normpath(e)) for e in exclusions]
-        groups = self.scanner.get_fuzzy_duplicates(
-            min_size_mb=max(0.1, float(min_size_mb or 1.0)),
-            limit=max(1, min(300, int(limit or 120))),
+        groups = self._scanner.get_fuzzy_duplicates(
+            min_size_mb=_number(min_size_mb, 1.0, low=0.1),
+            limit=clamp_int(limit, 1, 300, 120),
         )
-        if excl_norms:
-            for g in groups:
-                for item in g.get("items", []):
-                    pnorm = os.path.normcase(os.path.normpath(item["path"]))
-                    item["excluded"] = any(
-                        pnorm == en or pnorm.startswith(en.rstrip("\\/") + os.sep)
-                        for en in excl_norms
-                    )
+        if exclusions:
+            for group in groups:
+                for item in group["items"]:
+                    item["excluded"] = is_path_excluded(item["path"], exclusions)
         return groups
 
     def get_snapshots(self) -> list[dict]:
         return load_snapshots()
 
     def save_snapshot(self, label: str = "") -> dict:
-        snap = create_snapshot_from_scanner(self.scanner, custom_label=str(label or ""))
+        snap = create_snapshot_from_scanner(self._scanner, custom_label=str(label or ""))
         if not snap:
             return {"ok": False, "error": "Scan a drive or folder first before saving a snapshot."}
         all_snaps = record_snapshot(snap)

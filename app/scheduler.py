@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
+import csv
 import ctypes
 import os
 import shutil
 import string
-import subprocess
 import sys
 from pathlib import Path
 
-from .safety import format_bytes, sanitized_subprocess_env
+from .phrases import phrase
+from .proc import run_hidden, sanitized_subprocess_env, system_exe
+from .safety import format_bytes
+from .storage import clamp_int
 
 TASK_NAME = "DriveSweepLowDiskReminder"
-_CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _VALID_FREQUENCIES = ("daily", "weekly", "monthly")
 
 
@@ -64,7 +66,7 @@ def evaluate_low_disk_alerts(
     drives: list[dict] | None = None,
 ) -> dict:
     """Identify local fixed drives whose free space is at or below threshold_free_pct."""
-    threshold = max(5, min(50, int(round(float(threshold_free_pct)))))
+    threshold = clamp_int(threshold_free_pct, 5, 50, 15)
     items = drives if drives is not None else list_local_drive_usage()
     alerts: list[dict] = []
     for item in items:
@@ -117,7 +119,7 @@ def build_schtasks_create_command(
         freq = "weekly"
     cmd_target = command_str or _resolve_task_command()
     args = [
-        "schtasks.exe",
+        system_exe("schtasks.exe"),
         "/Create",
         "/F",
         "/TN",
@@ -141,20 +143,17 @@ def query_scheduled_task(task_name: str = TASK_NAME) -> dict:
     if os.name != "nt":
         return {"supported": False, "installed": False, "task_name": task_name}
     try:
-        proc = subprocess.run(
-            ["schtasks.exe", "/Query", "/TN", task_name, "/FO", "LIST"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            env=sanitized_subprocess_env(),
-            creationflags=_CREATE_NO_WINDOW,
+        # CSV without a header row has the same column order on every Windows language.
+        proc = run_hidden(
+            [system_exe("schtasks.exe"), "/Query", "/TN", task_name, "/FO", "CSV", "/NH"], timeout=15
         )
         installed = proc.returncode == 0
         next_run = ""
-        for line in (proc.stdout or "").splitlines():
-            if line.lower().startswith("next run time:"):
-                next_run = line.split(":", 1)[1].strip()
-                break
+        if installed:
+            row = next((r for r in csv.reader((proc.stdout or "").splitlines()) if len(r) >= 2), [])
+            next_run = row[1].strip() if row else ""
+            if not any(ch.isdigit() for ch in next_run):  # "N/A" in any language
+                next_run = ""
         return {
             "supported": True,
             "installed": installed,
@@ -170,6 +169,26 @@ def query_scheduled_task(task_name: str = TASK_NAME) -> dict:
         }
 
 
+def _allow_late_and_battery_runs(task_name: str) -> None:
+    """Best effort: run a missed check when the PC is next on, and also on battery power.
+
+    schtasks.exe has no switches for this, and its defaults skip both, so on a laptop that is
+    asleep or unplugged on Sunday morning the reminder would never appear.
+    """
+    script = (
+        "Set-ScheduledTask -TaskName $env:DS_TASK_NAME -Settings (New-ScheduledTaskSettingsSet "
+        "-StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)"
+    )
+    try:
+        run_hidden(
+            [system_exe("powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script],
+            timeout=30,
+            env=sanitized_subprocess_env({"DS_TASK_NAME": task_name}),
+        )
+    except Exception:
+        pass
+
+
 def configure_windows_reminder_task(
     enabled: bool,
     frequency: str = "weekly",
@@ -182,32 +201,18 @@ def configure_windows_reminder_task(
     try:
         if enabled:
             cmd = build_schtasks_create_command(task_name=task_name, frequency=frequency)
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=20,
-                env=sanitized_subprocess_env(),
-                creationflags=_CREATE_NO_WINDOW,
-            )
+            proc = run_hidden(cmd, timeout=20)
             if proc.returncode != 0:
                 err = (proc.stderr or proc.stdout or f"schtasks exited with code {proc.returncode}").strip()
                 return {"ok": False, "error": err, "installed": False}
+            _allow_late_and_battery_runs(task_name)
             status = query_scheduled_task(task_name)
             return {"ok": True, "installed": True, **status}
 
-        proc = subprocess.run(
-            ["schtasks.exe", "/Delete", "/F", "/TN", task_name],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            env=sanitized_subprocess_env(),
-            creationflags=_CREATE_NO_WINDOW,
-        )
-        # Return code 1 with "cannot find the file specified" simply means already absent
-        stderr_low = ((proc.stderr or "") + (proc.stdout or "")).lower()
-        already_missing = "cannot find" in stderr_low or "does not exist" in stderr_low
-        if proc.returncode != 0 and not already_missing:
+        proc = run_hidden([system_exe("schtasks.exe"), "/Delete", "/F", "/TN", task_name], timeout=20)
+        # Deleting a task that is already gone also fails. Ask again rather than reading the
+        # error text, which is in the language of Windows.
+        if proc.returncode != 0 and query_scheduled_task(task_name).get("installed"):
             err = (proc.stderr or proc.stdout or f"schtasks exited with code {proc.returncode}").strip()
             return {"ok": False, "error": err}
         return {"ok": True, "installed": False, "task_name": task_name, "next_run": ""}
@@ -215,13 +220,21 @@ def configure_windows_reminder_task(
         return {"ok": False, "error": str(exc)}
 
 
-def show_low_disk_notification(alerts: list[dict], title: str = "DriveSweep Low Disk Alert") -> dict:
+def show_low_disk_notification(alerts: list[dict]) -> dict:
     """Display a non-blocking Windows tray balloon notification when drives run low on free space."""
     if not alerts:
         return {"ok": True, "notified": False, "reason": "No low-disk alerts."}
-    parts = [f"{a['drive'].rstrip(chr(92))} ({a['free_human']} free, {a['free_pct']}%)" for a in alerts[:3]]
-    message = "Low free space on: " + ", ".join(parts) + ". Open DriveSweep to reclaim space."
-    return show_notification(title, message, icon="Warning")
+    drives = ", ".join(
+        phrase(
+            "{drive} ({free} free, {pct}%)",
+            drive=a["drive"].rstrip(chr(92)),
+            free=a["free_human"],
+            pct=a["free_pct"],
+        )
+        for a in alerts[:3]
+    )
+    message = phrase("Low free space on: {drives}. Open DriveSweep to reclaim space.", drives=drives)
+    return show_notification(phrase("DriveSweep Low Disk Alert"), message, icon="Warning")
 
 
 def show_notification(title: str, message: str, icon: str = "Information") -> dict:
@@ -230,30 +243,25 @@ def show_notification(title: str, message: str, icon: str = "Information") -> di
         return {"ok": False, "notified": False, "reason": "Notifications only supported on Windows."}
     if icon not in ("Information", "Warning"):
         icon = "Information"
-    # Single quotes are doubled for PowerShell; the text is never run, only displayed.
-    safe_title = title.replace("'", "''")
-    safe_msg = message.replace("'", "''")
-
+    # The text travels in environment variables, never inside the script, so no quote
+    # character in a translation or drive name can change the command.
     ps_script = (
         "Add-Type -AssemblyName System.Windows.Forms; "
         "Add-Type -AssemblyName System.Drawing; "
         "$n = New-Object System.Windows.Forms.NotifyIcon; "
         "$n.Icon = [System.Drawing.SystemIcons]::" + icon + "; "
-        "$n.BalloonTipTitle = '" + safe_title + "'; "
-        "$n.BalloonTipText = '" + safe_msg + "'; "
+        "$n.BalloonTipTitle = $env:DS_NOTE_TITLE; "
+        "$n.BalloonTipText = $env:DS_NOTE_TEXT; "
         "$n.Visible = $true; "
         "$n.ShowBalloonTip(7000); "
-        "Start-Sleep -Milliseconds 1500; "
+        "Start-Sleep -Milliseconds 7000; "
         "$n.Dispose()"
     )
     try:
-        proc = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            env=sanitized_subprocess_env(),
-            creationflags=_CREATE_NO_WINDOW,
+        proc = run_hidden(
+            [system_exe("powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", ps_script],
+            timeout=40,
+            env=sanitized_subprocess_env({"DS_NOTE_TITLE": title, "DS_NOTE_TEXT": message}),
         )
         return {"ok": proc.returncode == 0, "notified": proc.returncode == 0, "message": message}
     except Exception as exc:

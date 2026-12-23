@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import Callable
 
 from app import __version__
-from app.safety import sanitized_subprocess_env, secure_work_dir
+from app.proc import sanitized_subprocess_env, system_exe
+from app.safety import secure_work_dir
 
 GITHUB_OWNER = "rauell1"
 GITHUB_REPO = "drive-sweep"
@@ -596,7 +597,7 @@ def get_authenticode_info(path: str | Path) -> dict:
     )
     try:
         proc = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            [system_exe("powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True,
             text=True,
             timeout=60,
@@ -910,7 +911,7 @@ def windows_powershell_env(extra: dict[str, str] | None = None) -> dict[str, str
 def _spawn_hidden_powershell(script: str, extra_env: dict[str, str], cwd: str | None = None) -> None:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     subprocess.Popen(
-        ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", script],
+        [system_exe("powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", script],
         env=windows_powershell_env(extra_env),
         creationflags=flags,
         close_fds=True,

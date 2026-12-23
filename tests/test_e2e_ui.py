@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import struct
 import subprocess
@@ -93,7 +92,7 @@ def test_diagnostics_logger_and_api_e2e_workflow(tmp_path: Path, monkeypatch):
     assert len(groups) == 1
     extra = [c for c in groups[0]["copies"] if not c["keep_recommended"]][0]
 
-    api.start_cleanup([{"path": extra["path"], "contents_only": False}], "permanent", False)
+    api.start_cleanup([{"path": extra["path"], "contents_only": False}], "permanent", False, True)
     cleanup_done = _wait_cleanup_api(api)
     assert cleanup_done["status"] == "completed"
     assert not Path(extra["path"]).exists()
@@ -101,7 +100,7 @@ def test_diagnostics_logger_and_api_e2e_workflow(tmp_path: Path, monkeypatch):
 
     # Export report fallback into Documents / temp home
     report_csv = tmp_path / "e2e_report.csv"
-    exp = api.scanner.export_scan_report(str(report_csv), fmt="csv")
+    exp = api._scanner.export_scan_report(str(report_csv), fmt="csv")
     assert exp["ok"] and report_csv.exists()
 
     # UI error telemetry written locally only + Windows Tools inspect signature

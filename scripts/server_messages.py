@@ -7,11 +7,12 @@ with a variable part, such as f"Folder does not exist: {target_path}", becomes t
 Collected:
 - string values of the keys error, message, reason, risk_reason, note, action, title and advice
   in dict literals
-- note= keyword arguments (cleanup item notes)
+- note= and reason= keyword arguments (cleanup item notes, why the bloat scan listed an item)
 - assignments to a variable or key with one of those names: error = "...", result["error"] = "..."
 - every string returned by safety.explain_path_human, safety._friendly_delete_error and
   DriveSweepAPI._undo_target and _undo_block_reason
 - Cleanup Log action names: "action" values, action_label and *_ACTION constants
+- errors raised by ai_advisor.py
 - texts translated in Python: phrase("...") and t("...") calls, and *_PHRASES constants
 
 Run directly to print the list as JSON.
@@ -27,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = [
-    "api.py", "auto_clean.py", "bloat_scanner.py", "memory_tools.py", "recycle_restore.py",
+    "ai_advisor.py", "api.py", "auto_clean.py", "bloat_scanner.py", "memory_tools.py", "recycle_restore.py",
     "reports.py", "safety.py", "scanner.py", "scheduler.py", "system_tools.py", "updater.py",
     "presets.py",
 ]
@@ -37,7 +38,9 @@ EXTRA_SOURCES = ["main.py"]
 PHRASE_FUNCTIONS = {"phrase", "t"}
 # "action" names the entries in the Cleanup Log ("Cleanup", "Empty Recycle Bin", ...).
 # "title" and "advice" are the plain-language memory verdict (memory_tools._memory_verdict).
-MESSAGE_KEYS = {"error", "message", "reason", "risk_reason", "note", "action", "title", "advice"}
+MESSAGE_KEYS = {"error", "message", "reason", "risk_reason", "note", "action", "title", "advice", "base_reason"}
+# The AI advisor reports problems by raising them; the text is shown in its panel.
+RAISING_SOURCES = {"ai_advisor.py"}
 EXPLAIN_FUNCTIONS = {"explain_path_human", "_friendly_delete_error", "_undo_target", "_undo_block_reason"}
 
 
@@ -119,7 +122,9 @@ def collect() -> list[str]:
                 isinstance(t, ast.Name) and t.id.endswith("_PHRASES") for t in node.targets
             ):
                 found.update(_text(node.value))
-            elif isinstance(node, ast.keyword) and node.arg == "note":
+            elif path.name in RAISING_SOURCES and isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
+                found.update(_text(node.exc.args[0]) if node.exc.args else [])
+            elif isinstance(node, ast.keyword) and node.arg in ("note", "reason"):
                 found.update(_text(node.value))
             elif isinstance(node, ast.FunctionDef) and node.name in EXPLAIN_FUNCTIONS:
                 for inner in ast.walk(node):

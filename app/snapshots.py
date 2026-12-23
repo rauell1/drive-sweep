@@ -44,8 +44,8 @@ def load_snapshots() -> list[dict]:
         return []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except (OSError, json.JSONDecodeError):
+        return [s for s in data if isinstance(s, dict)] if isinstance(data, list) else []
+    except (OSError, ValueError):
         return []
 
 
