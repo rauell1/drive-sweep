@@ -20,3 +20,16 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 0
+  # The interface. One grouped pull request; app/ui must be rebuilt (npm run build) before merging.
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+    groups:
+      interface:
+        patterns:
+          - "*"
+    ignore:
+      # Kept on TypeScript 6 for scripts/ui-text.mjs: version 7 has no JavaScript parser API.
+      - dependency-name: "typescript-parser"
+        update-types: ["version-update:semver-major"]

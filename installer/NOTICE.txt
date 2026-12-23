@@ -8,7 +8,7 @@ DriveSweep finds files and folders that take up space on your PC and removes the
 
 3. Protections reduce risk; they do not remove it. Windows system folders, other user accounts and your Always Keep list are guarded, and personal folders are never selected automatically, but you decide what is removed.
 
-4. Privacy. Scans, settings, history and logs stay on this PC. Nothing is uploaded. Update checks are off by default; if you turn them on, DriveSweep contacts GitHub (which sees your IP address and the app version).
+4. Privacy. Scans, settings, history and logs stay on this PC. Two optional features use the internet and are off by default: update checks contact GitHub (which sees your IP address and the app version), and the AI Cleanup Advisor sends the paths, names, sizes and ages of items you ask about to NVIDIA, or to an Ollama server on this PC. File contents are never sent.
 
 5. Administrator rights. DriveSweep runs as a standard user. It asks for Administrator rights only when you choose "Restart as Admin" for system level tasks.
 
