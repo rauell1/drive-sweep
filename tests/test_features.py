@@ -402,7 +402,9 @@ def test_custom_presets_language_and_scheduler(tmp_path: Path, monkeypatch):
     assert alerts["alerts"][0]["severity"] == "critical"
 
     cmd = build_schtasks_create_command(frequency="weekly")
-    assert "schtasks.exe" in cmd and "WEEKLY" in cmd and "/Create" in cmd
+    # On Windows the full System32 path is used, so a planted schtasks.exe elsewhere is never run.
+    assert cmd[0].endswith("schtasks.exe") and "WEEKLY" in cmd and "/Create" in cmd
+    assert os.name != "nt" or os.path.isabs(cmd[0])
 
 
 def test_large_spaces_and_redirected_downloads_selection(tmp_path: Path, monkeypatch):
