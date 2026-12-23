@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckSquare,
   ChevronLeft,
@@ -47,6 +47,8 @@ interface FindAnyFilePanelProps {
   onToggleExclusion: (path: string) => void;
   onQueueCleanup: (targets: CleanupTarget[]) => void;
   onOpenInExplorer: (path: string) => void;
+  /** Paths the last cleanup removed; a new list means the results are out of date. */
+  cleanedPaths: string[];
 }
 
 const PAGE_SIZE = 100;
@@ -65,6 +67,7 @@ export const FindAnyFilePanel: React.FC<FindAnyFilePanelProps> = ({
   onToggleExclusion,
   onQueueCleanup,
   onOpenInExplorer,
+  cleanedPaths,
 }) => {
   const [query, setQuery] = useState("");
   const [ext, setExt] = useState("");
@@ -74,13 +77,17 @@ export const FindAnyFilePanel: React.FC<FindAnyFilePanelProps> = ({
   const [sortBy, setSortBy] = useState<"size" | "name" | "mtime" | "oldest">("size");
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const runRef = useRef(0);
   const [result, setResult] = useState<SearchResponse | null>(null);
   const [selected, setSelected] = useState<Map<string, CleanupTarget>>(new Map());
 
   const runSearch = useCallback(
     async (nextOffset = 0) => {
       if (!hasScan) return;
+      const run = ++runRef.current;
       setLoading(true);
+      setError("");
       try {
         const res = await callNative<SearchResponse>(
           "search_all_files",
@@ -93,25 +100,28 @@ export const FindAnyFilePanel: React.FC<FindAnyFilePanelProps> = ({
           PAGE_SIZE,
           category
         );
+        if (run !== runRef.current) return; // a newer search has started
         setResult(res);
         setOffset(nextOffset);
-      } catch {
+      } catch (err) {
+        if (run !== runRef.current) return;
         setResult(null);
+        setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
+        if (run === runRef.current) setLoading(false);
       }
     },
     [hasScan, query, minMb, minAge, ext, sortBy, category]
   );
 
+  // Results follow the filters. Typing waits a moment, so a search starts once per word.
   useEffect(() => {
-    if (hasScan) {
-      runSearch(0);
-    } else {
-      setResult(null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasScan, source.id]);
+    if (!hasScan) return;
+    const id = window.setTimeout(() => runSearch(0), 300);
+    return () => window.clearTimeout(id);
+  }, [hasScan, runSearch, source.id, cleanedPaths]);
+
+  useEffect(() => setSelected(new Map()), [source.id, cleanedPaths]);
 
   if (!hasScan) {
     return (
@@ -300,7 +310,7 @@ export const FindAnyFilePanel: React.FC<FindAnyFilePanelProps> = ({
       <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] overflow-hidden">
         {items.length === 0 ? (
           <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
-            {loading ? L("Searching scanned files...") : L("No files match these filters.")}
+            {error ? error : loading ? L("Searching scanned files...") : L("No files match these filters.")}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -310,7 +320,7 @@ export const FindAnyFilePanel: React.FC<FindAnyFilePanelProps> = ({
                   <th className="py-2 pl-4 pr-2 w-10 font-medium">{L("Pick")}</th>
                   <th className="py-2 px-2 font-medium">{L("File & Location")}</th>
                   <th className="py-2 px-2 font-medium">{L("Safety")}</th>
-                  <th className="py-2 px-2 font-medium text-right">{L("Modified")}</th>
+                  <th className="py-2 px-2 font-medium text-right hidden sm:table-cell">{L("Modified")}</th>
                   <th className="py-2 px-2 font-medium text-right">{L("Size")}</th>
                   <th className="py-2 pl-2 pr-4 font-medium text-right">{L("Actions")}</th>
                 </tr>
@@ -328,6 +338,8 @@ export const FindAnyFilePanel: React.FC<FindAnyFilePanelProps> = ({
                           type="button"
                           disabled={disabled}
                           onClick={() => toggleItem(item)}
+                          role="checkbox"
+                          aria-checked={checked}
                           aria-label={L("Select {name}", { name: item.name })}
                           className="text-slate-500 hover:text-blue-600 disabled:opacity-30"
                         >
@@ -343,7 +355,7 @@ export const FindAnyFilePanel: React.FC<FindAnyFilePanelProps> = ({
                           <FileIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           <span className="truncate">{item.name}</span>
                         </div>
-                        <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate" title={item.path}>
                           {middleTruncatePath(item.dir_path, 62)}
                         </div>
                       </td>
@@ -352,8 +364,8 @@ export const FindAnyFilePanel: React.FC<FindAnyFilePanelProps> = ({
                           {SAFETY_META[safety].shortLabel}
                         </span>
                       </td>
-                      <td className="py-1.5 px-2 text-right font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                        {item.mtime_str || "—"}
+                      <td className="py-1.5 px-2 text-right font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap hidden sm:table-cell">
+                        {item.mtime_str || ""}
                       </td>
                       <td className="py-1.5 px-2 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
                         {item.size_human}
@@ -397,7 +409,7 @@ export const FindAnyFilePanel: React.FC<FindAnyFilePanelProps> = ({
                             title={excluded ? L("Remove from Always Keep") : L("Protect in Always Keep")}
                             aria-label={excluded ? L("Remove from Always Keep") : L("Protect in Always Keep")}
                             className={`p-1 rounded ${
-                              excluded ? "text-amber-500" : "text-slate-400 hover:text-amber-500"
+                              excluded ? "text-amber-500" : "text-slate-500 dark:text-slate-400 hover:text-amber-500"
                             }`}
                           >
                             <Shield className="w-3.5 h-3.5" />

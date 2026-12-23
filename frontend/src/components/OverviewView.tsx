@@ -1,5 +1,6 @@
 import { L } from "../lib/i18n";
 import React, { useMemo } from "react";
+import type { TreeSummary } from "../lib/api";
 import {
   ArrowRight,
   Camera,
@@ -29,17 +30,16 @@ import {
   formatSignedBytes,
 } from "../lib/format";
 import { t } from "../lib/i18n";
-import { exportTreeReport } from "../lib/reportIO";
 import { SquarifiedTreemap } from "./SquarifiedTreemap";
 
 interface OverviewViewProps {
   lang: AppLanguage;
   source: ActiveSource;
   tree: StorageNode;
+  summary: TreeSummary | null;
   zoomNode: StorageNode;
   breadcrumbs: StorageNode[];
   sourceSnapshots: StorageSnapshot[];
-  quickCleanReclaimableBytes: number;
   stagedSavingsBytes: number;
   stagedPaths: Set<string>;
   colorMode: TreemapColorMode;
@@ -54,6 +54,7 @@ interface OverviewViewProps {
   onToggleStageTarget: (target: CleanupTarget) => void;
   onQueueCleanup: (targets: CleanupTarget[]) => void;
   onSaveSnapshot: () => void;
+  onExport: (format: "csv" | "json") => void;
   onOpenBatchAiPlan: () => void;
   onRescanDrive: () => void;
   onNavigateTab: (tab: WorkspaceTab) => void;
@@ -64,10 +65,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   lang,
   source,
   tree,
+  summary,
   zoomNode,
   breadcrumbs,
   sourceSnapshots,
-  quickCleanReclaimableBytes,
   stagedSavingsBytes,
   stagedPaths,
   colorMode,
@@ -82,42 +83,23 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onToggleStageTarget,
   onQueueCleanup,
   onSaveSnapshot,
+  onExport,
   onOpenBatchAiPlan,
   onRescanDrive,
   onNavigateTab,
   onTriggerLocalScan,
 }) => {
-  const stats = useMemo(() => {
-    const catTotals: Record<StorageCategory, number> = {
-      dev: 0,
-      cache: 0,
-      media: 0,
-      archive: 0,
-      system: 0,
-      documents: 0,
-      other: 0,
-    };
-    let safeBytes = 0;
-
-    function walk(node: StorageNode) {
-      if (node.kind === "file") {
-        catTotals[node.category] += node.size;
-        if (node.safety === "safe") safeBytes += node.size;
-      } else if (node.children) {
-        for (const c of node.children) walk(c);
-      }
-    }
-    walk(tree);
-
-    const orderedCategories = (Object.entries(catTotals) as Array<[StorageCategory, number]>)
-      .filter(([, bytes]) => bytes > 0)
-      .sort((a, b) => b[1] - a[1]);
-
-    return {
-      safeBytes,
-      orderedCategories,
-    };
-  }, [tree, source.kind, quickCleanReclaimableBytes]);
+  // Counted over the whole scan. The map only holds the largest items, so adding those up would
+  // leave most small files out.
+  const stats = useMemo(
+    () => ({
+      safeBytes: summary?.reclaimableBytes ?? 0,
+      orderedCategories: (Object.entries(summary?.byCategory ?? {}) as Array<[StorageCategory, number]>)
+        .filter(([, bytes]) => bytes > 0)
+        .sort((a, b) => b[1] - a[1]),
+    }),
+    [summary]
+  );
 
   const latestDelta = useMemo(() => {
     if (sourceSnapshots.length < 2) return null;
@@ -162,7 +144,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => exportTreeReport(tree, "csv")}
+            onClick={() => onExport("csv")}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
@@ -170,7 +152,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => exportTreeReport(tree, "json")}
+            onClick={() => onExport("json")}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
@@ -181,7 +163,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
       {/* Flat Single-Elevation 4-Metric KPI Strip with Live What-If Readout */}
       <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
-        <div className="p-4">
+        <div className="p-4 min-w-0">
           <div className="text-[11px] uppercase tracking-wider font-medium text-slate-500 dark:text-slate-400">
             {t(lang, "indexedFootprint")}
           </div>
@@ -190,7 +172,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               {formatBytes(tree.size)}
             </span>
             {stagedSavingsBytes > 0 && (
-              <span className="font-mono tabular-nums text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+              <span className="font-mono tabular-nums text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                 → {formatBytes(projectedAfterBytes)}
               </span>
             )}
@@ -200,11 +182,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </div>
 
-        <div className="p-4">
+        <div className="p-4 min-w-0">
           <div className="text-[11px] uppercase tracking-wider font-medium text-slate-500 dark:text-slate-400">
             {t(lang, "safeReclaimable")}
           </div>
-          <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+          <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
             {formatBytes(stats.safeBytes)}
           </div>
           <button
@@ -217,7 +199,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </button>
         </div>
 
-        <div className="p-4">
+        <div className="p-4 min-w-0">
           <div className="text-[11px] uppercase tracking-wider font-medium text-slate-500 dark:text-slate-400">
             {t(lang, "recentSnapshotDelta")}
           </div>
@@ -226,9 +208,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <div
                 className={`mt-1 text-xl font-semibold font-mono tabular-nums inline-flex items-center gap-1.5 ${
                   latestDelta.deltaBytes > 0
-                    ? "text-amber-600 dark:text-amber-400"
+                    ? "text-amber-700 dark:text-amber-400"
                     : latestDelta.deltaBytes < 0
-                      ? "text-emerald-600 dark:text-emerald-400"
+                      ? "text-emerald-700 dark:text-emerald-400"
                       : "text-slate-700 dark:text-slate-300"
                 }`}
               >
@@ -249,8 +231,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </>
           ) : (
             <>
-              <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-slate-400 dark:text-slate-500">
-                {L("1 Snapshot")}
+              <div className="mt-1 text-xl font-semibold font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                {sourceSnapshots.length === 0 ? L("No snapshots") : L("1 Snapshot")}
               </div>
               <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {L("Save another scan to compare growth")}
@@ -259,7 +241,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           )}
         </div>
 
-        <div className="p-4">
+        <div className="p-4 min-w-0">
           <div className="text-[11px] uppercase tracking-wider font-medium text-slate-500 dark:text-slate-400">
             {t(lang, "scanSourceActions")}
           </div>

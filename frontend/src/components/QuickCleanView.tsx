@@ -1,5 +1,5 @@
 import { L } from "../lib/i18n";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckSquare,
@@ -12,14 +12,12 @@ import {
   Trash2,
 } from "lucide-react";
 import type {
-  ActiveSource,
   AdvisorTarget,
   AppLanguage,
   CleanupTarget,
   CustomFolderRule,
   QuickCleanItem,
   SafetyTier,
-  StorageNode,
 } from "../types";
 import {
   SAFETY_META,
@@ -29,16 +27,15 @@ import {
   middleTruncatePath,
 } from "../lib/format";
 import { t } from "../lib/i18n";
+import { SelectionBar } from "./SelectionBar";
 
 interface QuickCleanViewProps {
   lang: AppLanguage;
-  source: ActiveSource;
-  tree: StorageNode;
-  demoPresets: QuickCleanItem[];
+  presets: QuickCleanItem[];
   customFolders: CustomFolderRule[];
   exclusions: string[];
   loading: boolean;
-  onRefreshDemoPresets: () => void;
+  onRefreshPresets: () => void;
   onAddCustomFolder: (name: string, path: string, contentsOnly: boolean) => void;
   onRemoveCustomFolder: (id: string) => void;
   onAskAdvisor: (target: AdvisorTarget) => void;
@@ -62,79 +59,17 @@ interface UnifiedPresetRow {
   isCustom?: boolean;
 }
 
-function deriveLocalCleanableRows(tree: StorageNode): UnifiedPresetRow[] {
-  const rows: UnifiedPresetRow[] = [];
-  const seen = new Set<string>();
-
-  function walk(node: StorageNode) {
-    if (seen.has(node.path)) return;
-    if (node.kind === "dir" && node.isDevBloat && node.size > 0) {
-      seen.add(node.path);
-      rows.push({
-        id: `local-dev-${node.path}`,
-        group: "Build & Dependency Caches",
-        label: `${node.name} (${node.path.split("/").slice(-2, -1)[0] || tree.name})`,
-        path: node.path,
-        sizeBytes: node.size,
-        fileCount: node.itemCount,
-        safety: "safe",
-        reason: node.riskReason,
-        contentsOnly: false,
-        defaultChecked: true,
-      });
-      return; // Do not double-count nested children inside a dev bloat directory
-    }
-    if (node.kind === "file" && (node.category === "cache" || node.safety === "safe") && node.size > 0) {
-      seen.add(node.path);
-      rows.push({
-        id: `local-cache-${node.path}`,
-        group: "Logs, Temp & Cache Files",
-        label: node.name,
-        path: node.path,
-        sizeBytes: node.size,
-        fileCount: 1,
-        safety: "safe",
-        reason: node.riskReason,
-        contentsOnly: false,
-        defaultChecked: true,
-      });
-      return;
-    }
-    if (node.kind === "file" && node.category === "archive" && node.size >= 10 * 1024 * 1024) {
-      seen.add(node.path);
-      rows.push({
-        id: `local-arch-${node.path}`,
-        group: "Large Installers & Archives (Review)",
-        label: node.name,
-        path: node.path,
-        sizeBytes: node.size,
-        fileCount: 1,
-        safety: "review",
-        reason: L("Large archive or installer image. Check you no longer need it."),
-        contentsOnly: false,
-        defaultChecked: false,
-      });
-      return;
-    }
-    if (node.children) {
-      for (const c of node.children) walk(c);
-    }
-  }
-
-  walk(tree);
-  rows.sort((a, b) => b.sizeBytes - a.sizeBytes);
-  return rows;
-}
+// What is ticked survives a visit to another page. `seen` holds every row that was already offered,
+// so only rows that are new get their recommended tick, and the user's own choices are never undone.
+let remembered: { selected: Set<string>; seen: Set<string> } = { selected: new Set(), seen: new Set() };
 
 export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
   lang,
-  source,
-  tree,
-  demoPresets,
+  presets,
   customFolders,
   exclusions,
   loading,
-  onRefreshDemoPresets,
+  onRefreshPresets,
   onAddCustomFolder,
   onRemoveCustomFolder,
   onAskAdvisor,
@@ -143,15 +78,14 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
 }) => {
   const [search, setSearch] = useState("");
   const [safetyFilter, setSafetyFilter] = useState<"all" | "safe" | "review">("all");
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [hasInitializedSelection, setHasInitializedSelection] = useState<string>("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => remembered.selected);
   const [showAddForm, setShowAddForm] = useState(false);
   const [customName, setCustomName] = useState("");
   const [customPath, setCustomPath] = useState("");
   const [customContentsOnly, setCustomContentsOnly] = useState(true);
 
   const rows = useMemo<UnifiedPresetRow[]>(() => {
-    const base: UnifiedPresetRow[] = demoPresets.map((p) => ({
+    const base: UnifiedPresetRow[] = presets.map((p) => ({
       id: p.id,
       group: p.group,
       label: p.label,
@@ -185,26 +119,25 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
       }
     }
     return base;
-  }, [demoPresets, customFolders]);
+  }, [presets, customFolders]);
 
-  // Initialize recommended selection when source changes
-  const selectionKey = `${source.id}:${rows.length}`;
-  if (hasInitializedSelection !== selectionKey && rows.length > 0) {
-    const initial = new Set<string>();
-    for (const r of rows) {
-      if (r.defaultChecked && !isPathExcluded(r.path, exclusions)) {
-        initial.add(r.id);
-      }
-    }
-    setSelectedIds(initial);
-    setHasInitializedSelection(selectionKey);
-  }
+  useEffect(() => {
+    const fresh = rows.filter((r) => !remembered.seen.has(r.id));
+    if (!fresh.length) return;
+    for (const r of fresh) remembered.seen.add(r.id);
+    const recommended = fresh.filter((r) => r.defaultChecked && !isPathExcluded(r.path, exclusions));
+    if (recommended.length) setSelectedIds((prev) => new Set([...prev, ...recommended.map((r) => r.id)]));
+  }, [rows, exclusions]);
+
+  useEffect(() => {
+    remembered = { ...remembered, selected: selectedIds };
+  }, [selectedIds]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
       if (safetyFilter !== "all" && r.safety !== safetyFilter) return false;
-      if (q && !r.label.toLowerCase().includes(q) && !r.path.toLowerCase().includes(q) && !r.group.toLowerCase().includes(q)) {
+      if (q && !r.label.toLowerCase().includes(q) && !r.path.toLowerCase().includes(q) && !L(r.label).toLowerCase().includes(q) && !L(r.group).toLowerCase().includes(q)) {
         return false;
       }
       return true;
@@ -251,7 +184,7 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
   const selectRecommended = () => {
     const next = new Set<string>();
     for (const r of rows) {
-      if (r.safety === "safe" && !isPathExcluded(r.path, exclusions)) {
+      if (r.safety === "safe" && !r.isDockerPrune && !isPathExcluded(r.path, exclusions)) {
         next.add(r.id);
       }
     }
@@ -272,7 +205,7 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 pb-20">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
@@ -294,7 +227,7 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
           <button
             type="button"
             disabled={loading}
-            onClick={onRefreshDemoPresets}
+            onClick={onRefreshPresets}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -309,10 +242,11 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
           className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
         >
           <div className="md:col-span-3">
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <label htmlFor="custom-name" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
               {L("Label")}
             </label>
             <input
+              id="custom-name"
               type="text"
               value={customName}
               onChange={(e) => setCustomName(e.target.value)}
@@ -321,10 +255,11 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
             />
           </div>
           <div className="md:col-span-5">
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <label htmlFor="custom-path" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
               {L("Folder Path")}
             </label>
             <input
+              id="custom-path"
               type="text"
               required
               value={customPath}
@@ -372,6 +307,7 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={L("Filter presets, paths, or categories...")}
+            aria-label={L("Filter presets, paths, or categories...")}
             className="w-full bg-transparent text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
           />
         </div>
@@ -379,14 +315,15 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
           <div className="inline-flex rounded border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-900/60">
             {(
               [
-                ["all", "All"],
-                ["safe", "Safe Only"],
-                ["review", "Review"],
+                ["all", L("All")],
+                ["safe", L("Safe Only")],
+                ["review", L("Review")],
               ] as const
             ).map(([k, label]) => (
               <button
                 key={k}
                 type="button"
+                aria-pressed={safetyFilter === k}
                 onClick={() => setSafetyFilter(k)}
                 className={`px-2.5 py-1 text-xs font-medium rounded transition-colors ${
                   safetyFilter === k
@@ -438,7 +375,7 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={onRefreshDemoPresets}
+            onClick={onRefreshPresets}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -456,7 +393,7 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
               >
                 <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50/70 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-800 text-xs">
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    {groupName} · {groupRows.length} {groupRows.length === 1 ? "target" : "targets"}
+                    {L(groupName)} · {groupRows.length === 1 ? L("1 item") : L("{count} items", { count: groupRows.length })}
                   </span>
                   <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400">
                     {formatBytes(groupTotal)}
@@ -483,7 +420,9 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
                             disabled={excluded}
                             onClick={() => toggleRow(row.id, excluded)}
                             className="mt-0.5 text-slate-500 dark:text-slate-400 hover:text-blue-600 disabled:opacity-40"
-                            aria-label={L("Select {label}", { label: row.label })}
+                            role="checkbox"
+                            aria-checked={checked}
+                            aria-label={L("Select {label}", { label: L(row.label) })}
                           >
                             {checked ? (
                               <CheckSquare className="w-4 h-4 text-blue-600 dark:text-blue-400" />
@@ -501,18 +440,18 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
                                 · {SAFETY_META[row.safety].shortLabel}
                               </span>
                               {row.runningApp && (
-                                <span className="inline-flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
+                                <span className="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400">
                                   <AlertTriangle className="w-3 h-3" />
                                   {L("{runningApp} running", { runningApp: row.runningApp })}
                                 </span>
                               )}
                               {excluded && (
-                                <span className="text-xs text-amber-600 dark:text-amber-400">
+                                <span className="text-xs text-amber-700 dark:text-amber-400">
                                   {L("· Protected by Always Keep")}
                                 </span>
                               )}
                             </div>
-                            <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5" title={row.path}>
                               {middleTruncatePath(row.path, 72)}
                             </div>
                             <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -528,7 +467,7 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
                             </div>
                             {row.fileCount > 0 && (
                               <div className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
-                                {L("{fileCount} files", { fileCount: formatNumber(row.fileCount) })}
+                                {row.fileCount === 1 ? L("1 file") : L("{fileCount} files", { fileCount: formatNumber(row.fileCount) })}
                               </div>
                             )}
                           </div>
@@ -543,12 +482,13 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
                                   kind: "preset",
                                   sizeBytes: row.sizeBytes,
                                   itemCount: row.fileCount,
-                                  sourceType: source.kind,
+                                  sourceType: "local",
                                   existingNote: row.reason,
                                 })
                               }
                               className="p-1.5 rounded text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
                               title={L("Ask AI Cleanup Advisor")}
+                              aria-label={L("Ask AI Cleanup Advisor")}
                             >
                               <Sparkles className="w-3.5 h-3.5" />
                             </button>
@@ -557,10 +497,11 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
                               onClick={() => onToggleExclusion(row.path)}
                               className={`p-1.5 rounded transition-colors ${
                                 excluded
-                                  ? "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40"
+                                  ? "text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40"
                                   : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
                               }`}
                               title={excluded ? L("Remove from Always Keep") : L("Protect in Always Keep")}
+                              aria-label={excluded ? L("Remove from Always Keep") : L("Protect in Always Keep")}
                             >
                               <Shield className="w-3.5 h-3.5" />
                             </button>
@@ -568,8 +509,9 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onRemoveCustomFolder(row.id)}
-                                className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                                className="p-1.5 rounded text-slate-500 dark:text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
                                 title={L("Remove Custom Rule")}
+                                aria-label={L("Remove Custom Rule")}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -586,27 +528,12 @@ export const QuickCleanView: React.FC<QuickCleanViewProps> = ({
         </div>
       )}
 
-      {/* Sticky Cleanup Summary Bar */}
-      <div className="fixed bottom-4 left-4 right-4 lg:left-[276px] z-20 flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-sm shadow-lg">
-        <div className="text-xs">
-          <span className="font-semibold text-slate-900 dark:text-slate-100 font-mono tabular-nums">
-            {L("{length} selected", { length: selectedTargets.length })}
-          </span>
-          <span className="mx-2 text-slate-300 dark:text-slate-700">·</span>
-          <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
-            {L("{selectedBytes} reclaimable", { selectedBytes: formatBytes(selectedBytes) })}
-          </span>
-        </div>
-        <button
-          type="button"
-          disabled={selectedTargets.length === 0}
-          onClick={() => onQueueCleanup(selectedTargets)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-          {L("Review & Clean Selected")}
-        </button>
-      </div>
+      <SelectionBar
+        count={selectedTargets.length}
+        bytes={selectedBytes}
+        onClear={() => setSelectedIds(new Set())}
+        onReview={() => onQueueCleanup(selectedTargets)}
+      />
     </div>
   );
 };

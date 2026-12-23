@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { CheckSquare, FolderOpen, Loader2, RefreshCw, Shield, Square, X } from "lucide-react";
 import type { CleanupTarget } from "../types";
 import { callNative } from "../lib/api";
-import { formatBytes, isPathExcluded, middleTruncatePath } from "../lib/format";
+import { formatBytes, isPathExcluded, middleTruncatePath, normPath } from "../lib/format";
 import { L } from "../lib/i18n";
 
 /** One finding from the all-drives bloat scan (app/bloat_scanner.py). */
@@ -38,6 +38,8 @@ interface Props {
   onQueueCleanup: (targets: CleanupTarget[]) => void;
   onToggleExclusion: (path: string) => void;
   onOpenInExplorer: (path: string) => void;
+  /** Paths the last cleanup removed. */
+  cleanedPaths: string[];
 }
 
 function foundAgo(seconds: number | undefined): string {
@@ -58,10 +60,12 @@ export const AllDrivesBloatPanel: React.FC<Props> = ({
   onQueueCleanup,
   onToggleExclusion,
   onOpenInExplorer,
+  cleanedPaths,
 }) => {
   const [status, setStatus] = useState<BloatStatus | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [category, setCategory] = useState("all");
+  const [limit, setLimit] = useState(200);
   const pollRef = useRef<number | null>(null);
   const mounted = useRef(true);
 
@@ -79,8 +83,13 @@ export const AllDrivesBloatPanel: React.FC<Props> = ({
 
   const start = useCallback(
     async (background: boolean) => {
-      await callNative("start_bloat_scan", true, 1, 1, 1, background);
-      if (pollRef.current === null) poll();
+      try {
+        await callNative("start_bloat_scan", true, 1, 1, 1, background);
+        if (pollRef.current === null) poll();
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        setStatus((prev) => ({ stage: "", progress_pct: 0, items: [], summary: {}, ...prev, state: "error", error }));
+      }
     },
     [poll]
   );
@@ -101,7 +110,12 @@ export const AllDrivesBloatPanel: React.FC<Props> = ({
     };
   }, [poll, start]);
 
-  const items = useMemo(() => status?.items || [], [status]);
+  // Asking again after a cleanup is not needed: what was removed simply leaves the list.
+  const items = useMemo(() => {
+    const gone = new Set(cleanedPaths);
+    return (status?.items || []).filter((it) => !gone.has(normPath(it.path)));
+  }, [status?.items, cleanedPaths]);
+  const totalBytes = useMemo(() => items.reduce((a, it) => a + it.size_bytes, 0), [items]);
   const categories = useMemo(() => {
     const map = new Map<string, { label: string; bytes: number; count: number }>();
     for (const it of items) {
@@ -112,10 +126,11 @@ export const AllDrivesBloatPanel: React.FC<Props> = ({
     }
     return [...map.entries()].sort((a, b) => b[1].bytes - a[1].bytes);
   }, [items]);
-  const shown = useMemo(
-    () => items.filter((it) => category === "all" || it.category === category).slice(0, 400),
+  const inCategory = useMemo(
+    () => items.filter((it) => category === "all" || it.category === category),
     [items, category]
   );
+  const shown = useMemo(() => inCategory.slice(0, limit), [inCategory, limit]);
 
   const selectable = (it: BloatItem) => it.risk_level !== "critical" && !isPathExcluded(it.path, exclusions);
   const toggle = (it: BloatItem) =>
@@ -157,7 +172,7 @@ export const AllDrivesBloatPanel: React.FC<Props> = ({
             <span>
               {L("{count} items, {size} across all drives.", {
                 count: items.length,
-                size: formatBytes(status.summary?.total_bytes || 0),
+                size: formatBytes(totalBytes),
               })}{" "}
               <span className="text-slate-500 dark:text-slate-400">{foundAgo(status.age_seconds)}</span>
             </span>
@@ -169,11 +184,11 @@ export const AllDrivesBloatPanel: React.FC<Props> = ({
             <span>{L("Looking for leftover installers, temporary files, caches and copies on every drive.")}</span>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {scanning ? (
             <button
               type="button"
-              onClick={() => callNative("cancel_bloat_scan").then(poll)}
+              onClick={() => callNative("cancel_bloat_scan").catch(() => undefined)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -210,7 +225,7 @@ export const AllDrivesBloatPanel: React.FC<Props> = ({
 
       {categories.length > 0 && (
         <div className="flex flex-wrap gap-1.5" role="group" aria-label={L("Filter by type of bloat")}>
-          {[["all", { label: L("All"), bytes: status?.summary?.total_bytes || 0, count: items.length }] as const, ...categories].map(
+          {[["all", { label: L("All"), bytes: totalBytes, count: items.length }] as const, ...categories].map(
             ([id, c]) => (
               <button
                 key={id}
@@ -309,6 +324,15 @@ export const AllDrivesBloatPanel: React.FC<Props> = ({
               })}
             </tbody>
           </table>
+          {inCategory.length > shown.length && (
+            <button
+              type="button"
+              onClick={() => setLimit((n) => n + 400)}
+              className="w-full py-2.5 text-xs font-medium text-blue-600 dark:text-blue-400 border-t border-slate-200 dark:border-slate-800"
+            >
+              {L("Show more")}
+            </button>
+          )}
         </div>
       )}
     </div>

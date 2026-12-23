@@ -9,10 +9,10 @@ export default defineConfig({
     outDir: "../app/ui",
     emptyOutDir: true,
     sourcemap: false,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         entryFileNames: "app.js",
-        chunkFileNames: "assets/[name]-[hash].js",
+        chunkFileNames: "chunks/[name]-[hash].js",
         assetFileNames: (assetInfo) => {
           if (assetInfo.name && assetInfo.name.endsWith(".css")) {
             return "styles.css";

@@ -1,4 +1,5 @@
 import { L } from "../lib/i18n";
+import { isDialogOpen } from "../lib/useDialog";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckSquare,
@@ -54,6 +55,8 @@ interface SquarifiedTreemapProps {
   onQueueCleanup: (targets: CleanupTarget[]) => void;
 }
 
+const ROWS = 16;
+
 interface SunburstArc {
   id: string;
   node: StorageNode;
@@ -64,6 +67,9 @@ interface SunburstArc {
   outerR: number;
   sharePct: number;
 }
+
+/** A folder with something in it, whether or not its contents have been loaded yet. */
+const canOpen = (node: StorageNode) => node.kind === "dir" && Boolean(node.children?.length || node.hasMore);
 
 function polarToCartesian(cx: number, cy: number, r: number, angleRad: number) {
   return {
@@ -204,6 +210,8 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.key === "Escape" &&
+        !e.defaultPrevented &&
+        !isDialogOpen() &&
         breadcrumbs.length > 1 &&
         document.activeElement?.tagName !== "INPUT" &&
         document.activeElement?.tagName !== "TEXTAREA"
@@ -218,6 +226,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
   useEffect(() => {
     setSelectedNode(null);
     setHoveredNode(null);
+    setRowLimit(ROWS);
   }, [zoomNode.id]);
 
   const rects = useMemo(
@@ -272,6 +281,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
     return false;
   };
 
+  const [rowLimit, setRowLimit] = useState(ROWS);
   const activeInspect = hoveredNode || selectedNode;
   const canZoomOut = breadcrumbs.length > 1;
   const siblingNames = useMemo(
@@ -307,8 +317,8 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
   });
 
   const sortedChildren = useMemo(
-    () => [...(zoomNode.children || [])].sort((a, b) => b.size - a.size).slice(0, 16),
-    [zoomNode]
+    () => [...(zoomNode.children || [])].sort((a, b) => b.size - a.size).slice(0, rowLimit),
+    [zoomNode, rowLimit]
   );
 
   return (
@@ -359,6 +369,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
           >
             <button
               type="button"
+              aria-pressed={visualMode === "treemap"}
               onClick={() => setVisualMode("treemap")}
               className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors ${
                 visualMode === "treemap"
@@ -371,6 +382,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
             </button>
             <button
               type="button"
+              aria-pressed={visualMode === "sunburst"}
               onClick={() => setVisualMode("sunburst")}
               className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors ${
                 visualMode === "sunburst"
@@ -410,14 +422,15 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
           >
             {(
               [
-                ["category", "Category"],
-                ["age", "Age"],
-                ["safety", "Safety"],
+                ["category", L("Category")],
+                ["age", L("Age")],
+                ["safety", L("Safety")],
               ] as Array<[TreemapColorMode, string]>
             ).map(([mode, label]) => (
               <button
                 key={mode}
                 type="button"
+                aria-pressed={colorMode === mode}
                 onClick={() => onColorModeChange(mode)}
                 className={`px-2.5 py-1 text-xs font-medium rounded transition-colors ${
                   colorMode === mode
@@ -436,7 +449,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
       <div className="p-3 bg-slate-50/70 dark:bg-[#0B1120]/60">
         <div
           ref={containerRef}
-          className="relative w-full h-[380px] sm:h-[420px] select-none rounded overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950"
+          className="relative w-full h-[clamp(260px,52vh,640px)] select-none rounded overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950"
         >
           {zoomNode.size <= 0 ? (
             <div className="flex flex-col items-center justify-center h-full text-sm text-slate-500 dark:text-slate-400 gap-2">
@@ -488,7 +501,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                 const pad = 1.5;
                 const w = Math.max(0, r.width - pad * 2);
                 const h = Math.max(0, r.height - pad * 2);
-                const canDrill = r.node.kind === "dir" && (r.node.children?.length || 0) > 0;
+                const canDrill = canOpen(r.node);
                 const excluded = !r.isAggregate && isPathExcluded(r.node.path, exclusions);
                 const staged = !r.isAggregate && isStaged(r.node.path);
 
@@ -551,7 +564,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                           const sHov = hoveredNode?.node.id === sr.node.id;
                           const sSel = selectedNode?.node.id === sr.node.id;
                           const sStaged = staged || (!sr.isAggregate && isStaged(sr.node.path));
-                          const sDrill = sr.node.kind === "dir" && (sr.node.children?.length || 0) > 0;
+                          const sDrill = canOpen(sr.node);
                           const sShareOfZoom =
                             zoomNode.size > 0 ? (sr.node.size / zoomNode.size) * 100 : sr.sharePct;
 
@@ -761,8 +774,9 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                           </div>
                           {showShare && (
                             <div className="font-mono tabular-nums text-[10px] text-white/75 truncate">
-                              {r.sharePct.toFixed(1)}% · {formatNumber(r.node.itemCount)}{" "}
-                              {r.node.itemCount === 1 ? "item" : "items"}
+                              {r.sharePct.toFixed(1)}% · {r.node.itemCount === 1
+                                ? L("1 item")
+                                : L("{count} items", { count: formatNumber(r.node.itemCount) })}
                             </div>
                           )}
                         </div>
@@ -809,7 +823,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                   const isHov = hoveredNode?.node.id === arc.node.id;
                   const isSel = selectedNode?.node.id === arc.node.id;
                   const staged = isStaged(arc.node.path);
-                  const canDrill = arc.node.kind === "dir" && (arc.node.children?.length || 0) > 0;
+                  const canDrill = canOpen(arc.node);
                   const fill = getNodeColor(arc.node, false);
 
                   return (
@@ -1038,7 +1052,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                <th className="py-2 pl-4 pr-1 w-8"></th>
+                <th className="py-2 pl-4 pr-1 w-8"><span className="sr-only">{L("Select")}</span></th>
                 <th className="py-2 px-2 font-medium">{L("Name")}</th>
                 <th className="py-2 px-2 font-medium hidden md:table-cell">{L("Category · Safety")}</th>
                 <th className="py-2 px-2 font-medium text-right">{L("Share")}</th>
@@ -1048,7 +1062,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-[13px]">
               {sortedChildren.map((child) => {
-                const canDrill = child.kind === "dir" && (child.children?.length || 0) > 0;
+                const canDrill = canOpen(child);
                 const excluded = isPathExcluded(child.path, exclusions);
                 const disabledStage = excluded || child.safety === "protected";
                 const staged = !disabledStage && stagedPaths.has(normPath(child.path));
@@ -1067,12 +1081,14 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                       <button
                         type="button"
                         disabled={disabledStage}
+                        aria-pressed={staged}
+                        aria-label={L("Stage {name}", { name: child.name })}
                         onClick={() => onToggleStageTarget(toCleanupTarget(child))}
-                        className="text-slate-400 hover:text-blue-600 disabled:opacity-25"
+                        className="text-slate-500 dark:text-slate-400 hover:text-blue-600 disabled:opacity-25"
                         title={staged ? L("Remove from What-If preview") : L("Stage for What-If space preview")}
                       >
                         {staged ? (
-                          <CheckSquare className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                          <CheckSquare className="w-4 h-4 text-amber-700 dark:text-amber-400" />
                         ) : (
                           <Square className="w-4 h-4" />
                         )}
@@ -1099,7 +1115,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                           </span>
                         )}
                         {excluded && (
-                          <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 shrink-0">
+                          <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400 shrink-0">
                             {L("· Protected")}
                           </span>
                         )}
@@ -1136,6 +1152,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                           onClick={() => triggerAdvisor(child)}
                           className="p-1.5 rounded text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
                           title={L("Ask AI Cleanup Advisor")}
+                          aria-label={L("Ask AI about {name}", { name: child.name })}
                         >
                           <Sparkles className="w-3.5 h-3.5" />
                         </button>
@@ -1144,7 +1161,7 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
                           onClick={() => onToggleExclusion(child.path)}
                           className={`p-1.5 rounded transition-colors ${
                             excluded
-                              ? "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40"
+                              ? "text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40"
                               : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
                           }`}
                           title={excluded ? L("Remove from Always Keep") : L("Protect in Always Keep")}
@@ -1169,6 +1186,15 @@ export const SquarifiedTreemap: React.FC<SquarifiedTreemapProps> = ({
             </tbody>
           </table>
         </div>
+        {(zoomNode.children?.length || 0) > rowLimit && (
+          <button
+            type="button"
+            onClick={() => setRowLimit((n) => n + 50)}
+            className="w-full py-2.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 border-t border-slate-200 dark:border-slate-800"
+          >
+            {L("Show more")}
+          </button>
+        )}
       </div>
     </div>
   );

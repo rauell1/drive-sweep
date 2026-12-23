@@ -6,6 +6,7 @@ import type {
   MemoryStatus,
   QuickCleanItem,
   StartupItem,
+  StorageCategory,
   StorageNode,
   StorageSnapshot,
   SystemSpaceInfo,
@@ -59,10 +60,9 @@ export interface AppInfoPayload {
   }>;
   history_count: number;
   lifetime_stats: {
-    runs: number;
-    freed_bytes: number;
-    freed_human: string;
-    items_cleaned: number;
+    total_runs: number;
+    lifetime_freed_bytes: number;
+    lifetime_freed_human: string;
   };
   theme: "dark" | "light";
   language: "en" | "es" | "fr" | "de" | "pt";
@@ -88,6 +88,38 @@ export interface AppInfoPayload {
   ai_model: string;
   ai_ollama_url: string;
   ai_ollama_model: string;
+}
+
+/** Totals for the whole scan, counted by the scanner (the map itself only holds its largest items). */
+export interface TreeSummary {
+  totalBytes: number;
+  byCategory: Record<StorageCategory, number>;
+  reclaimableBytes: number;
+}
+
+export interface CleanupStatus {
+  status: string;
+  done: number;
+  total: number;
+  current_path: string;
+  freed_bytes: number;
+  freed_human: string;
+  error?: string | null;
+  result?: {
+    freed_bytes: number;
+    deleted_count: number;
+    failed?: Array<{ path: string; error?: string }>;
+    docker_result?: { ok: boolean; message?: string } | null;
+    lifetime_stats?: { lifetime_freed_bytes: number };
+    drives_after?: DriveInfo[];
+  } | null;
+}
+
+export interface SnapshotSaveResult {
+  ok: boolean;
+  snapshot?: StorageSnapshot;
+  snapshots?: StorageSnapshot[];
+  error?: string;
 }
 
 type PyWebViewApi = Record<string, (...args: unknown[]) => Promise<unknown>>;
@@ -191,7 +223,7 @@ export async function fetchStorageTree(
   folderPath?: string | null,
   maxDepth = 4,
   maxChildren = 80
-): Promise<{ root_path?: string; scan_engine?: string; tree?: StorageNode; error?: string }> {
+): Promise<{ root_path?: string; scan_engine?: string; tree?: StorageNode; summary?: TreeSummary; error?: string }> {
   return callNative("get_storage_tree", folderPath ?? null, maxDepth, maxChildren);
 }
 
@@ -207,26 +239,32 @@ export async function fetchFuzzyDuplicates(minSizeMb = 1): Promise<FuzzyDuplicat
   return callNative("get_fuzzy_duplicates", minSizeMb, 120);
 }
 
+/** Each part is independent, so one that cannot be read does not hide the others. */
 export async function fetchSystemSnapshot(maxAgeDays = 30): Promise<{
-  memory: MemoryStatus;
-  startup: StartupItem[];
-  systemSpace: SystemSpaceInfo;
+  memory?: MemoryStatus;
+  startup?: StartupItem[];
+  systemSpace?: SystemSpaceInfo;
+  error?: string;
 }> {
-  const [memory, startup, systemSpace] = await Promise.all([
+  const [memory, startup, systemSpace] = await Promise.allSettled([
     callNative<MemoryStatus>("get_memory_status"),
     callNative<StartupItem[]>("get_startup_items"),
     callNative<SystemSpaceInfo>("inspect_system_space", maxAgeDays),
   ]);
-  return { memory, startup, systemSpace };
+  const failed = [memory, startup, systemSpace].find((r) => r.status === "rejected");
+  return {
+    memory: memory.status === "fulfilled" ? memory.value : undefined,
+    startup: startup.status === "fulfilled" ? startup.value : undefined,
+    systemSpace: systemSpace.status === "fulfilled" ? systemSpace.value : undefined,
+    error: failed ? String(failed.reason instanceof Error ? failed.reason.message : failed.reason) : undefined,
+  };
 }
 
 export async function fetchSnapshots(): Promise<StorageSnapshot[]> {
   return callNative<StorageSnapshot[]>("get_snapshots");
 }
 
-export async function saveNativeSnapshot(
-  label = ""
-): Promise<{ ok: boolean; snapshot?: StorageSnapshot; snapshots?: StorageSnapshot[]; error?: string }> {
+export async function saveNativeSnapshot(label = ""): Promise<SnapshotSaveResult> {
   return callNative("save_snapshot", label);
 }
 

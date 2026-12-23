@@ -13,7 +13,7 @@ export type TreemapColorMode = "category" | "age" | "safety";
 
 export type MapVisualMode = "treemap" | "sunburst";
 
-export type DataSourceKind = "demo" | "local" | "import";
+export type DataSourceKind = "local";
 
 export type WorkspaceTab =
   | "overview"
@@ -44,6 +44,8 @@ export interface StorageNode {
   isDevBloat?: boolean;
   hash?: string;
   children?: StorageNode[];
+  /** More is inside than was sent; ask for this folder to get it. */
+  hasMore?: boolean;
 }
 
 export interface SnapshotNodeSummary {
@@ -204,13 +206,13 @@ export interface SystemSpaceInfo {
     size_bytes: number;
     size_human: string;
     item_count: number;
-    drives?: Array<{
-      drive: string;
-      size_bytes: number;
-      size_human: string;
-      item_count: number;
-    }>;
   };
+  recycle_bin_drives?: Array<{
+    drive: string;
+    size_bytes: number;
+    size_human: string;
+    item_count: number;
+  }>;
   windows_old: {
     present: boolean;
     path: string;
@@ -267,13 +269,11 @@ export interface CleanupLogEntry {
   sourceId: string;
   sourceLabel: string;
   action: string;
-  mode: "recycle" | "permanent" | "script" | "restore" | "system";
+  mode: "recycle" | "permanent" | "restore" | "system";
   freedBytes: number;
   deletedCount: number;
   failedCount: number;
   items: string[];
-  canUndoDemo?: boolean;
-  demoTimestamp?: string;
 }
 
 export interface CustomFolderRule {
@@ -288,7 +288,6 @@ export interface UserSettings {
   theme: "light" | "dark";
   language: AppLanguage;
   treemapColorMode: TreemapColorMode;
-  demoDrive: "C:\\" | "D:\\";
   lowDiskThresholdPct: number;
   minTreemapPct: number;
 }
@@ -333,18 +332,7 @@ export interface ActiveSource {
   id: string;
   label: string;
   subtitle: string;
-  writableLocal: boolean;
   scannedAt: string;
-}
-
-export interface LocalFileEntry {
-  path: string;
-  name: string;
-  size: number;
-  lastModified: number;
-  file?: File;
-  fileHandle?: FileSystemFileHandle;
-  parentDirHandle?: FileSystemDirectoryHandle;
 }
 
 export interface ToastMessage {

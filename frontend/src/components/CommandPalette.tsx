@@ -32,9 +32,9 @@ import type {
 } from "../types";
 import { formatBytes, middleTruncatePath } from "../lib/format";
 import { t } from "../lib/i18n";
+import { useDialog } from "../lib/useDialog";
 
 interface CommandPaletteProps {
-  open: boolean;
   lang: AppLanguage;
   tree: StorageNode;
   drives: DriveInfo[];
@@ -65,7 +65,6 @@ interface PaletteEntry {
 }
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
-  open,
   lang,
   tree,
   drives,
@@ -85,15 +84,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 }) => {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      setQuery("");
-      setActiveIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 10);
-    }
-  }, [open]);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useDialog(boxRef, onClose);
 
   const indexedNodes = useMemo(() => {
     const out: StorageNode[] = [];
@@ -118,7 +110,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "act-ai-plan",
         group: "Actions",
         label: t(lang, "aiCleanupPlan"),
-        subtitle: L("Run AI batch prioritization across top reclaimable targets"),
+        subtitle: L("Let the AI advisor sort the largest items by what to clean first"),
         icon: Sparkles,
         onSelect: () => {
           onClose();
@@ -140,7 +132,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "act-rescan",
         group: "Actions",
         label: L("Re-scan Active Drive"),
-        subtitle: L("Force a fresh index of the current drive or folder"),
+        subtitle: L("Read the current drive or folder again"),
         icon: RefreshCw,
         onSelect: () => {
           onClose();
@@ -151,7 +143,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "act-snapshot",
         group: "Actions",
         label: t(lang, "saveSnapshot"),
-        subtitle: L("Capture current disk state for Trends & Diff"),
+        subtitle: L("Save the current sizes to compare later in Trends"),
         icon: Camera,
         onSelect: () => {
           onClose();
@@ -162,7 +154,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "act-theme",
         group: "Actions",
         label: theme === "dark" ? L("Switch to Light Mode") : L("Switch to Dark Mode"),
-        subtitle: L("Toggle DriveSweep precision color theme"),
+        subtitle: L("Change the color theme"),
         icon: theme === "dark" ? Sun : Moon,
         onSelect: () => {
           onToggleTheme();
@@ -184,7 +176,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "act-export-csv",
         group: "Actions",
         label: t(lang, "exportCsv"),
-        subtitle: L("Download current scan tree as CSV"),
+        subtitle: L("Save the current scan as a CSV file"),
         icon: Download,
         onSelect: () => {
           onExportTree("csv");
@@ -195,7 +187,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: "act-export-json",
         group: "Actions",
         label: t(lang, "exportJson"),
-        subtitle: L("Download full StorageNode JSON report"),
+        subtitle: L("Save the current scan as a JSON report"),
         icon: Download,
         onSelect: () => {
           onExportTree("json");
@@ -285,12 +277,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [query]);
 
   useEffect(() => {
-    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === "ArrowDown") {
+      if (e.key === "ArrowDown") {
         e.preventDefault();
         setActiveIndex((prev) => (entries.length > 0 ? (prev + 1) % entries.length : 0));
       } else if (e.key === "ArrowUp") {
@@ -298,20 +286,33 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         setActiveIndex((prev) =>
           entries.length > 0 ? (prev - 1 + entries.length) % entries.length : 0
         );
-      } else if (e.key === "Enter") {
+      } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
         const chosen = entries[activeIndex];
         if (chosen) {
           e.preventDefault();
-          chosen.onSelect();
+          if (e.shiftKey && chosen.advisorTarget) {
+            onClose();
+            onAskAdvisor(chosen.advisorTarget);
+          } else {
+            chosen.onSelect();
+          }
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, entries, activeIndex, onClose]);
+  }, [entries, activeIndex, onClose, onAskAdvisor]);
 
-  if (!open) return null;
+  // Keep the highlighted row in view while the arrow keys move through a long list.
+  useEffect(() => {
+    document.getElementById(`palette-${activeIndex}`)?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
 
+  const groupLabel: Record<PaletteEntry["group"], string> = {
+    Actions: L("Actions"),
+    Navigate: L("Navigate"),
+    "Folders & Files": L("Folders & Files"),
+  };
   let lastGroup: string | null = null;
 
   return (
@@ -320,6 +321,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       onClick={onClose}
     >
       <div
+        ref={boxRef}
         className="w-full max-w-[590px] bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded-lg shadow-2xl overflow-hidden flex flex-col"
         role="dialog"
         aria-modal="true"
@@ -330,7 +332,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2.5">
           <Search className="w-4 h-4 text-slate-400 shrink-0" />
           <input
-            ref={inputRef}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="palette-results"
+            aria-activedescendant={entries[activeIndex] ? `palette-${activeIndex}` : undefined}
+            aria-label={L("Search")}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -340,7 +346,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            className="p-1 rounded text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
             aria-label={L("Close palette")}
           >
             <X className="w-4 h-4" />
@@ -348,7 +354,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
         {/* Results */}
-        <div className="max-h-[420px] overflow-y-auto py-1.5">
+        <div id="palette-results" role="listbox" aria-label={L("Search results")} className="max-h-[min(420px,60vh)] overflow-y-auto py-1.5">
           {entries.length === 0 ? (
             <div className="px-4 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
               {L("No matching commands, folders, or files found.")}
@@ -363,11 +369,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               return (
                 <React.Fragment key={entry.id}>
                   {showGroup && (
-                    <div className="px-4 pt-2 pb-1 text-[10px] uppercase tracking-wider font-semibold text-slate-400 dark:text-slate-500">
-                      {entry.group}
+                    <div role="presentation" className="px-4 pt-2 pb-1 text-[10px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">
+                      {groupLabel[entry.group]}
                     </div>
                   )}
                   <div
+                    id={`palette-${idx}`}
+                    role="option"
+                    aria-selected={isSelected}
                     onMouseEnter={() => setActiveIndex(idx)}
                     onClick={entry.onSelect}
                     className={`mx-2 px-2.5 py-2 rounded-md cursor-pointer flex items-center justify-between gap-2.5 transition-colors ${
@@ -381,13 +390,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                         className={`w-4 h-4 shrink-0 ${
                           isSelected
                             ? "text-blue-600 dark:text-blue-400"
-                            : "text-slate-400"
+                            : "text-slate-500 dark:text-slate-400"
                         }`}
                       />
                       <div className="min-w-0">
                         <div className="text-xs font-medium truncate">{entry.label}</div>
                         {entry.subtitle && (
-                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                          <div
+                            className={`text-[11px] font-mono dark:text-slate-400 truncate ${
+                              isSelected ? "text-slate-600" : "text-slate-500"
+                            }`}
+                          >
                             {entry.subtitle}
                           </div>
                         )}
@@ -396,23 +409,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {entry.sizeBytes != null && (
-                        <span className="font-mono tabular-nums text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        <span className="font-mono tabular-nums text-[11px] font-medium text-slate-600 dark:text-slate-400">
                           {formatBytes(entry.sizeBytes)}
                         </span>
                       )}
                       {entry.advisorTarget && (
-                        <button
-                          type="button"
+                        // A row in a list box may not hold a button, so this is the mouse shortcut
+                        // for Shift+Enter.
+                        <span
+                          aria-hidden="true"
                           onClick={(e) => {
                             e.stopPropagation();
                             onClose();
                             onAskAdvisor(entry.advisorTarget!);
                           }}
-                          className="p-1 rounded text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-100/70 dark:hover:bg-blue-900/50"
-                          title={L("Ask AI Cleanup Advisor")}
+                          className="p-1 rounded text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-100/70 dark:hover:bg-blue-900/50"
+                          title={L("Ask AI Cleanup Advisor (Shift+Enter)")}
                         >
                           <Sparkles className="w-3.5 h-3.5" />
-                        </button>
+                        </span>
                       )}
                       {isSelected && (
                         <CornerDownLeft className="w-3.5 h-3.5 text-blue-500 shrink-0" />

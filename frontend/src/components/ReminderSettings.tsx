@@ -24,7 +24,7 @@ export const ReminderSettings: React.FC<Props> = ({ onSaved, onMessage }) => {
   const [enabled, setEnabled] = useState(false);
   const [autoClean, setAutoClean] = useState(false);
   const [frequency, setFrequency] = useState<ReminderStatus["frequency"]>("weekly");
-  const [threshold, setThreshold] = useState(15);
+  const [threshold, setThreshold] = useState("15");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -33,24 +33,28 @@ export const ReminderSettings: React.FC<Props> = ({ onSaved, onMessage }) => {
         setEnabled(Boolean(st.enabled));
         setAutoClean(Boolean(st.auto_clean_safe));
         setFrequency(st.frequency || "weekly");
-        setThreshold(Number(st.threshold_pct) || 15);
+        setThreshold(String(st.threshold_pct || 15));
       })
       .catch(() => undefined)
       .finally(() => setLoaded(true));
   }, []);
 
+  const thresholdPct = () => Math.max(5, Math.min(50, Math.round(Number(threshold)) || 15));
+
   const save = async () => {
+    const pct = thresholdPct();
+    setThreshold(String(pct));
     setSaving(true);
     try {
       const res = await callNative<{ ok: boolean; error?: string; message?: string }>(
         "configure_disk_reminder",
         enabled,
         frequency,
-        threshold,
+        pct,
         autoClean
       );
       if (res.ok) {
-        onSaved(threshold);
+        onSaved(pct);
         onMessage("success", L("Reminder settings saved"), res.message);
       } else {
         onMessage("warning", L("Reminder settings were not saved"), res.error);
@@ -133,7 +137,8 @@ export const ReminderSettings: React.FC<Props> = ({ onSaved, onMessage }) => {
               className={`${fieldClass} w-16`}
               value={threshold}
               disabled={!loaded}
-              onChange={(e) => setThreshold(Math.max(5, Math.min(50, Number(e.target.value) || 15)))}
+              onChange={(e) => setThreshold(e.target.value)}
+              onBlur={() => setThreshold(String(thresholdPct()))}
             />
           </label>
         </div>

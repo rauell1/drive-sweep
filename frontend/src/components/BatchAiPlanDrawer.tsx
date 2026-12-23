@@ -1,5 +1,5 @@
 import { L } from "../lib/i18n";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -19,9 +19,9 @@ import {
 } from "../lib/api";
 import { formatBytes, isPathExcluded, middleTruncatePath } from "../lib/format";
 import { t } from "../lib/i18n";
+import { useDialog } from "../lib/useDialog";
 
 interface BatchAiPlanDrawerProps {
-  open: boolean;
   lang: AppLanguage;
   sourceLabel: string;
   mode: "scan" | "diff";
@@ -38,24 +38,35 @@ const TIER_META: Record<
   { title: string; subtitle: string; accent: string }
 > = {
   quick_win: {
-    title: L("Zero-Risk Quick Wins"),
-    subtitle: L("Safe caches, temp artifacts, and redundant installers"),
+    get title() {
+      return L("Zero-Risk Quick Wins");
+    },
+    get subtitle() {
+      return L("Safe caches, temp artifacts, and redundant installers");
+    },
     accent: "text-emerald-700 dark:text-emerald-400",
   },
   stale_cache: {
-    title: L("Stale Project Caches"),
-    subtitle: L("Rebuildable dev dependencies and build artifacts"),
+    get title() {
+      return L("Stale Project Caches");
+    },
+    get subtitle() {
+      return L("Rebuildable dev dependencies and build artifacts");
+    },
     accent: "text-blue-700 dark:text-blue-400",
   },
   review: {
-    title: L("Needs Review"),
-    subtitle: L("Large or growing personal items: check before deleting"),
+    get title() {
+      return L("Needs Review");
+    },
+    get subtitle() {
+      return L("Large or growing personal items: check before deleting");
+    },
     accent: "text-amber-700 dark:text-amber-400",
   },
 };
 
 export const BatchAiPlanDrawer: React.FC<BatchAiPlanDrawerProps> = ({
-  open,
   lang,
   sourceLabel,
   mode,
@@ -69,13 +80,17 @@ export const BatchAiPlanDrawer: React.FC<BatchAiPlanDrawerProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [plan, setPlan] = useState<BatchCleanupPlan | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const runRef = useRef(0);
+  useDialog(boxRef, onClose);
 
   const runPlan = async () => {
     if (candidates.length === 0) {
-      setError("No sizeable folders or files available to analyze in this source.");
+      setError(L("There are no large folders or files to look at here. Scan a drive or folder first."));
       setPlan(null);
       return;
     }
+    const run = ++runRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -83,22 +98,22 @@ export const BatchAiPlanDrawer: React.FC<BatchAiPlanDrawerProps> = ({
         sourceLabel,
         mode,
       });
-      setPlan(result);
+      if (run === runRef.current) setPlan(result);
     } catch (err) {
+      if (run !== runRef.current) return;
       setPlan(null);
       setError(
-        err instanceof Error ? err.message : "Failed to generate AI Cleanup Plan."
+        err instanceof Error ? err.message : String(err)
       );
     } finally {
-      setLoading(false);
+      if (run === runRef.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (!open) return;
     runPlan();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, sourceLabel, mode]);
+  }, [sourceLabel, mode]);
 
   const safeTargets = useMemo<CleanupTarget[]>(() => {
     if (!plan) return [];
@@ -120,8 +135,6 @@ export const BatchAiPlanDrawer: React.FC<BatchAiPlanDrawerProps> = ({
 
   const safeTargetsBytes = safeTargets.reduce((acc, item) => acc + item.sizeBytes, 0);
 
-  if (!open) return null;
-
   const tiers: BatchPlanRecommendation["tier"][] = [
     "quick_win",
     "stale_cache",
@@ -129,8 +142,11 @@ export const BatchAiPlanDrawer: React.FC<BatchAiPlanDrawerProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/35 backdrop-blur-[1px]">
+    <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/35 backdrop-blur-[1px]" onClick={onClose}>
       <div
+        ref={boxRef}
+        onClick={(e) => e.stopPropagation()}
+        aria-modal="true"
         className="w-full max-w-[500px] h-full bg-white dark:bg-[#111827] border-l border-slate-200 dark:border-slate-800 flex flex-col shadow-2xl"
         role="dialog"
         aria-label={t(lang, "aiCleanupPlan")}
@@ -155,6 +171,7 @@ export const BatchAiPlanDrawer: React.FC<BatchAiPlanDrawerProps> = ({
               onClick={runPlan}
               className="p-1.5 rounded text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
               title={L("Regenerate AI Plan")}
+              aria-label={L("Regenerate AI Plan")}
             >
               <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
             </button>
@@ -172,7 +189,7 @@ export const BatchAiPlanDrawer: React.FC<BatchAiPlanDrawerProps> = ({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {loading ? (
-            <div className="space-y-3 animate-pulse">
+            <div className="space-y-3 animate-pulse" role="status" aria-label={L("Loading...")}>
               <div className="h-20 rounded-md bg-slate-200 dark:bg-slate-800" />
               <div className="h-14 rounded-md bg-slate-100 dark:bg-slate-800/70" />
               <div className="h-28 rounded-md bg-slate-100 dark:bg-slate-800/70" />
@@ -203,8 +220,8 @@ export const BatchAiPlanDrawer: React.FC<BatchAiPlanDrawerProps> = ({
                   <span className="text-[11px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">
                     {L("Executive Diagnosis")}
                   </span>
-                  <span className="font-mono tabular-nums text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                    {L("About {size} of safe savings", { size: formatBytes(plan.estimatedSafeSavingsBytes || safeTargetsBytes) })}
+                  <span className="font-mono tabular-nums text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                    {L("About {size} of safe savings", { size: formatBytes(safeTargetsBytes) })}
                   </span>
                 </div>
                 <p className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed">
@@ -262,12 +279,12 @@ export const BatchAiPlanDrawer: React.FC<BatchAiPlanDrawerProps> = ({
                                 <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
                                   {rec.name}
                                   {excluded && (
-                                    <span className="ml-1.5 text-[11px] font-normal text-amber-600 dark:text-amber-400">
+                                    <span className="ml-1.5 text-[11px] font-normal text-amber-700 dark:text-amber-400">
                                       {L("· Protected")}
                                     </span>
                                   )}
                                 </div>
-                                <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate" title={rec.path}>
                                   {middleTruncatePath(rec.path, 52)}
                                 </div>
                               </div>
@@ -332,7 +349,7 @@ export const BatchAiPlanDrawer: React.FC<BatchAiPlanDrawerProps> = ({
                 {L("{length} safe wins", { length: safeTargets.length })}
               </span>
               <span className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
-              <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
+              <span className="font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
                 {formatBytes(safeTargetsBytes)}
               </span>
             </div>
